@@ -3981,7 +3981,60 @@ const ARM_RULES = {
   '4c2e': { all: 2, by: { 1: ['10','11','21','31','41'] } },
   '7c8e': { all: 5, by: { 4: ['21','31','43'] } },
 };
-function armSwitchOK(cls, r){
+// Sub-7 rate (per mille) of the DR from a state, by DR class, ARM (c, e) and pairs: the
+// share of the (corner orientation, E-slice placement) states of that kind whose optimal DR
+// is 6 moves or fewer.  Computed over all 2187 x 495 such states; summed over the classes
+// it matches the "Sub-7" tab of the ARM/Pairs sheet (to 0.02 points in 152 of 173 cells,
+// within 1.5 points everywhere).  Each entry is "c e pairs : per mille".
+const SUB7_SRC = {
+  '0c8e': '020:0 030:0 040:0 010:0 000:1000',
+  '0c6e': '020:0 010:0 030:0 000:0',
+  '0c4e': '020:222 010:500 000:667',
+  '0c2e': '010:1000 000:1000',
+  '2c8e': '121:0 131:0 120:0 141:0 130:0 111:0 110:0 122:0 112:0 132:0 101:0 021:0 031:0 030:0 040:0 020:0 011:0 022:0 012:0 002:0 221:0 231:0 220:0 232:0 222:0 242:0 211:0 210:0 200:0 230:0 212:0 032:0 010:0',
+  '2c6e': '121:0 111:0 110:0 131:0 120:0 130:0 100:0 122:0 112:56 101:0 021:0 020:0 011:0 030:0 010:0 001:0 012:0 002:0 221:0 211:0 210:0 231:0 220:0 232:0 222:0 200:0 212:0 230:0 022:0 000:0',
+  '2c4e': '121:56 111:130 110:12 100:0 120:0 112:500 101:111 020:0 011:28 010:0 001:250 000:83 002:389 221:56 211:56 210:102 200:0 220:0 222:111 212:0 012:0',
+  '2c2e': '111:583 110:167 100:139 101:750 010:0 001:750 000:389 211:417 210:167 200:31 212:0 002:500',
+  '2c0e': '100:1000 000:500 200:500',
+  '3c8e': '222:0 232:0 231:0 221:0 233:0 223:0 242:0 212:83 211:21 220:0 210:0 201:0 122:0 131:0 132:0 121:0 141:0 130:0 112:0 111:0 120:0 123:0 113:0 102:0 322:0 332:0 321:0 333:0 343:0 311:0 310:0 300:0 022:0 031:0 040:0 021:0 012:0 030:0 013:0 003:0',
+  '3c6e': '222:0 221:6 212:278 211:108 231:0 220:0 232:0 223:0 210:35 201:0 200:0 121:21 122:153 112:60 111:13 131:0 120:0 130:0 110:0 101:0 113:125 102:0 322:188 311:28 332:0 321:21 310:0 333:0 300:0 021:28 012:229 030:0 020:0 011:21 002:83 003:500',
+  '3c4e': '221:14 212:403 211:191 210:79 201:46 220:0 222:222 200:19 121:37 111:83 110:5 112:306 101:76 120:19 100:28 102:333 322:111 311:83 300:0 321:222 310:0 020:0 011:139 002:667 010:0 001:278',
+  '3c2e': '211:896 210:667 201:875 200:347 111:875 110:333 100:458 101:833 311:1000 300:563 310:1000 010:438 001:1000 000:1000',
+  '3c0e': '200:0 100:0 300:0 000:0',
+  '4c8e': '123:0 132:0 122:0 141:0 131:0 112:0 113:0 121:0 130:0 114:111 103:0 323:19 333:0 322:0 321:0 343:0 332:0 331:0 320:0 312:0 311:0 310:0 324:0 313:0 334:0 301:0 133:0 120:0 124:111 111:0 023:0 031:0 032:0 040:0 021:0 022:0 013:0 030:0 014:111 012:0 004:222 223:0 232:0 233:0 221:0 242:0 230:0 231:0 222:0 213:0 211:0 220:0 224:0 214:0 212:0 202:0 234:0 210:0 024:0 020:0 423:0 433:0 422:12 421:0 434:0 444:0 432:0 412:0 411:0 410:0 400:0 424:0 420:0',
+  '4c6e': '122:36 112:67 113:172 131:0 121:2 130:0 111:16 102:42 120:0 103:139 323:219 312:33 311:0 333:153 322:63 321:16 310:0 332:52 331:0 320:0 300:0 324:750 313:153 301:0 123:139 110:0 114:667 101:0 021:0 022:56 013:0 030:0 020:0 011:0 012:19 003:611 004:722 002:500 222:22 223:121 213:198 211:28 232:17 220:0 221:3 230:0 212:83 210:8 201:0 214:423 202:17 231:0 224:346 200:0 014:167 010:0 423:10 412:56 411:0 433:306 422:23 421:0 410:0 434:667 432:0 400:0 424:0 420:0',
+  '4c4e': '121:46 111:120 112:401 102:350 120:19 110:19 101:139 323:861 312:425 311:107 300:23 322:367 321:144 310:15 320:83 313:944 301:46 113:861 100:83 103:889 020:3 011:42 012:241 003:694 010:9 001:222 002:451 222:269 212:652 210:110 213:750 211:312 201:61 220:35 200:53 202:325 221:50 004:1000 000:667 423:583 412:222 411:74 400:3 422:377 421:0 410:0 424:944 420:833 214:1000',
+  '4c2e': '110:28 111:292 101:438 100:69 312:625 311:323 300:14 310:97 301:146 102:667 010:28 001:611 002:722 000:500 212:500 210:46 200:46 201:275 211:325 202:556 412:500 411:250 400:0 410:0',
+  '4c0e': '100:167 300:0 000:222 200:51 400:0',
+  '5c8e': '224:40 233:0 223:10 242:0 232:0 222:3 213:46 212:17 231:0 221:0 214:95 203:0 234:0 225:0 211:0 220:0 424:56 433:20 434:35 423:19 422:0 435:222 444:0 432:0 413:0 412:0 421:0 411:0 401:0 410:0 124:37 132:0 133:0 123:0 141:0 131:0 122:0 114:123 113:40 121:0 130:0 115:0 112:0 104:167 324:71 333:26 334:16 322:3 323:3 343:0 331:0 332:17 321:0 312:0 313:17 311:0 320:0 325:0 314:0 302:0 523:0 534:0 522:0 545:0 533:0 512:0 511:0 500:0 335:0 310:0 230:0 215:1000 023:0 032:0 031:0 040:0 022:0 014:0 013:0 005:0',
+  '5c6e': '223:58 213:248 232:0 222:12 212:132 231:0 221:4 202:52 211:52 220:0 203:250 214:476 224:167 210:0 201:111 423:61 424:403 413:56 412:28 433:150 422:52 421:9 411:0 434:194 432:56 401:14 410:0 400:0 122:28 123:83 114:444 113:150 131:14 121:0 130:0 112:83 111:28 103:142 120:0 104:444 102:56 323:103 324:369 312:20 313:78 333:226 321:7 322:38 311:7 331:56 332:57 320:14 301:0 310:0 314:222 302:0 523:0 512:0 511:0 534:333 522:0 533:0 500:0 300:0 230:0 022:0 021:0 013:42 030:0 012:42 004:750 003:250',
+  '5c4e': '222:35 212:211 202:111 221:10 211:126 220:0 201:50 210:42 213:365 203:352 200:37 423:204 412:73 411:30 413:259 401:37 422:65 421:46 410:6 400:9 121:42 112:99 111:39 113:315 103:296 120:14 110:6 101:28 102:116 323:204 311:24 312:92 313:222 301:4 321:29 322:79 310:0 320:37 300:0 302:42 523:111 512:0 511:0 500:0 522:56 020:0 012:0 011:28 003:444 002:222',
+  '5c2e': '211:48 201:21 210:33 200:16 202:56 412:0 411:0 400:0 401:0 410:0 111:0 110:14 101:33 102:111 100:0 311:31 312:0 300:0 301:12 310:0 512:500 511:167 500:0 302:500 212:500 010:0 002:500 001:83',
+  '5c0e': '200:0 400:0 100:0 300:0 500:0 000:0',
+  '6c8e': '324:93 333:13 323:33 334:35 343:0 313:13 332:0 322:0 312:0 314:35 303:0 224:18 232:0 234:50 223:11 242:0 231:0 233:16 222:0 213:148 221:0 212:0 220:0 226:0 215:184 225:87 214:120 204:51 024:56 032:0 040:0 022:0 014:0 030:0 016:0 006:0 230:0 216:0 424:51 434:19 422:15 444:0 432:0 420:0 412:0 410:0 426:0 414:75 436:0 402:0 433:8 423:71 435:79 413:25 421:0 411:0 425:152 624:56 635:83 623:0 646:0 634:0 622:0 612:0 611:0 600:0 335:77 321:0 325:0 311:0 124:37 133:0 125:333 132:0 141:0 122:0 114:222 131:0 123:33 115:0 130:0 116:0 121:0 113:0 105:0 331:0 315:154 524:37 535:48 523:33 534:0 522:0 545:0 533:0 521:0 512:0 511:0 510:0 525:333 513:0 536:333 501:0 320:0 326:0 636:0 610:0 023:0 031:0 015:83',
+  '6c6e': '323:75 313:102 332:21 322:47 312:32 333:32 302:10 321:20 311:23 303:16 222:0 224:38 213:182 232:11 221:6 223:21 212:106 231:0 220:0 211:89 202:14 210:0 215:295 204:167 214:212 022:0 014:0 030:0 020:0 012:0 004:389 006:500 230:0 203:83 424:186 412:3 434:56 422:23 410:0 432:0 420:0 400:0 426:1000 414:67 402:11 423:101 413:30 433:60 421:25 411:2 401:0 624:21 612:0 635:417 623:10 611:0 634:56 622:0 600:0 324:113 310:0 314:119 301:0 122:60 114:125 131:0 123:139 115:583 130:0 120:0 112:16 104:208 121:39 113:108 105:750 111:56 103:56 331:0 320:0 524:10 512:63 535:500 523:42 511:28 534:229 522:10 510:0 533:0 521:56 500:0 525:250 513:148 501:0 315:438 325:313 425:205 216:500 636:1000 610:0 021:0 013:0 005:667',
+  '6c4e': '322:6 312:33 302:6 321:12 311:7 301:0 310:0 222:15 211:8 213:202 202:11 221:0 210:4 212:63 220:0 200:0 204:139 020:0 012:19 004:361 010:0 002:83 201:21 214:208 203:167 424:139 412:12 400:0 422:40 410:0 420:0 414:125 402:15 423:111 411:4 413:61 401:0 421:35 624:222 612:19 600:0 623:111 611:0 622:0 313:118 300:0 303:37 120:0 112:47 104:444 121:0 113:204 110:0 102:33 111:26 103:100 101:0 323:37 320:0 524:167 512:21 500:0 523:44 511:13 522:22 510:0 521:0 513:130 501:0 314:333 610:0 011:0 003:306',
+  '6c2e': '311:10 301:0 310:0 300:0 211:0 200:0 202:0 210:0 010:0 002:0 000:0 212:0 201:0 412:14 400:0 410:0 402:0 411:6 401:0 612:0 600:0 611:0 302:0 110:0 102:0 111:0 100:0 101:0 312:0 512:0 500:0 511:0 510:0 501:0 610:0 001:0',
+  '6c0e': '300:0 200:0 000:0 400:0 600:0 100:0 500:0',
+  '7c8e': '224:0 233:0 234:0 225:222 232:0 223:0 242:0 222:0 213:278 214:690 231:0 221:0 215:967 216:1000 226:1000 205:0 424:120 434:253 435:800 423:63 433:0 422:61 444:0 432:0 413:0 412:0 421:0 411:0 425:394 426:875 415:769 414:215 436:1000 403:0 624:200 635:500 623:0 646:0 634:167 622:0 612:0 611:0 625:667 613:0 636:1000 601:0 324:127 334:231 333:53 323:63 343:0 313:62 332:57 322:45 312:0 325:470 315:657 335:846 314:253 304:0 326:1000 331:0 321:0 316:1000 524:0 535:533 536:833 525:259 533:0 534:0 522:0 523:0 545:0 512:0 513:0 521:0 511:0 514:0 526:1000 502:0 124:222 132:0 133:0 123:44 141:0 131:0 115:708 114:222 122:0 125:667 116:1000 106:1000',
+  '7c6e': '222:0 223:10 213:125 214:375 232:0 224:56 231:0 221:0 211:0 212:28 203:0 220:0 215:375 205:250 204:83 423:5 424:99 413:12 412:5 434:83 422:0 433:58 421:0 411:6 432:0 401:0 410:0 425:281 414:83 415:125 403:0 402:0 624:95 612:0 635:208 623:0 611:0 634:250 622:0 600:0 625:167 613:0 601:0 323:35 313:42 333:0 332:0 322:15 312:27 302:0 321:45 311:0 324:147 314:138 304:56 303:17 325:188 315:219 331:0 320:0 523:0 524:35 512:0 513:10 535:0 525:125 533:0 521:0 522:0 511:0 534:83 501:0 510:0 514:111 502:0 122:0 123:0 114:119 113:83 131:0 121:0 130:0 112:0 104:333 115:333 105:292',
+  '7c4e': '221:0 211:17 212:135 213:241 203:22 222:0 220:0 210:0 201:0 202:0 204:0 423:74 412:9 411:0 413:29 401:0 422:23 421:0 410:0 400:0 414:0 402:11 403:56 624:56 612:14 600:0 623:97 611:0 622:56 613:0 601:0 322:17 312:13 302:9 321:0 311:0 301:0 310:0 313:19 303:83 323:83 314:0 320:0 523:0 511:0 512:0 513:93 501:0 524:0 521:0 522:0 510:0 500:0 502:0 121:0 112:21 111:0 113:0 103:153 120:0 102:56 104:167',
+  '7c2e': '210:21 211:63 201:0 202:0 200:0 412:0 411:0 400:0 401:0 410:0 402:0 612:0 600:0 611:0 601:0 311:0 301:0 310:0 300:0 302:0 312:0 511:0 512:0 500:0 501:0 510:0 111:0 110:0 101:0 102:0',
+  '7c0e': '200:0 400:0 600:0 300:0 500:0 100:0',
+  '8c8e': '324:0 334:0 333:0 323:0 343:0 314:167 313:0 325:0 315:556 335:0 305:0 524:111 534:0 535:444 523:111 545:0 533:0 525:0 514:167 513:222 515:0 503:0 224:0 233:0 234:0 225:0 232:0 223:0 242:0 215:357 214:0 222:0 216:167 226:250 206:0 424:252 434:208 435:550 423:42 433:0 422:325 444:0 432:0 425:83 413:0 414:0 412:0 426:400 415:300 436:750 416:750 404:0 217:0 231:0 624:83 636:167 634:200 622:0 646:0 625:50 613:0 637:0 635:643 623:150 611:0 626:0 614:0 602:0 612:0 024:278 032:0 040:0 016:500 008:1000 420:0 428:1000 824:278 836:0 848:1000 812:0 800:0',
+  '8c6e': '323:0 313:0 333:0 332:0 322:0 312:0 303:0 324:0 314:0 304:0 523:0 524:0 513:0 512:0 534:0 522:0 533:0 514:0 502:0 503:0 222:0 223:0 214:67 213:0 232:0 224:0 231:0 221:0 212:0 204:0 215:250 205:0 423:0 424:28 412:0 413:13 434:0 422:0 433:0 421:0 411:0 432:0 414:0 402:0 425:31 415:63 403:0 404:0 216:500 230:0 624:17 612:0 636:0 634:0 622:0 610:0 625:36 613:0 601:0 623:0 611:0 614:0 602:0 635:0 220:0 206:500 022:0 014:0 030:0 006:1000 410:0 420:0 426:500 416:1000 626:0 600:0 824:0 812:0 836:0 800:0',
+  '8c4e': '322:0 312:0 302:0 321:0 311:0 313:0 303:0 523:0 512:0 511:0 513:0 501:0 522:0 502:0 221:0 212:0 211:0 213:0 203:0 222:0 220:0 202:0 204:0 423:0 411:0 412:0 413:33 401:0 422:12 421:0 410:0 402:0 414:167 403:0 214:0 424:0 420:0 624:0 612:0 600:0 622:0 610:0 613:0 601:0 611:0 602:0 623:0 210:0 020:0 012:0 004:667 400:0 404:0 614:0 824:222 812:0 800:0',
+  '8c2e': '311:0 301:0 310:0 302:0 512:0 511:0 500:0 501:0 211:0 210:0 201:0 202:0 411:0 412:0 400:0 401:0 410:0 402:0 212:0 612:0 600:0 610:0 601:0 611:0 200:0 010:0 002:0 602:0 812:0 800:0',
+  '8c0e': '300:0 500:0 200:0 400:0 600:0 000:1000 800:0',
+};
+const SUB7 = new Map();
+for(const [cls, line] of Object.entries(SUB7_SRC))
+  for(const it of line.split(' ')){ const [k, v] = it.split(':'); SUB7.set(cls + '|' + k.slice(0, 2) + '|' + k.slice(2), +v / 10); }
+function sub7Of(cls, r){ return SUB7.get(cls + '|' + r.c + r.e + '|' + r.p) || 0; }
+// mode 'sub7': switch when that rate is at least pct (every class);
+// mode 'table': the ARM + pairs table of the three classes below
+function armSwitchOK(cls, r, mode, pct){
+  if(mode === 'sub7') return sub7Of(cls, r) >= pct;
   const R = ARM_RULES[cls];
   if(!R) return true;                        // no rule for this class: not cut
   if(r.p >= R.all) return true;
@@ -4135,7 +4188,7 @@ function stages(nm, im, drAxis, trg, X0, waTrg){
 }
 
 const LIMITS = { eo:4, rzp:5, dr:11, waEo:2, waRzp:3,
-                        nissEO:true, rzpBefore:true, rzpDuring:false, triggers:null, armSw:false,
+                        nissEO:true, rzpBefore:true, rzpDuring:false, triggers:null, armSw:false, armMode:'sub7', armPct:30,
                         pairEO:false, pairEOMax:4, useRZP:true,
                         eoFree:false, efEom:2, efRzp:3, efTrg:null,
                         edh:true, wrongAxis:true };
@@ -4334,7 +4387,7 @@ function route(nm, im, drAxis, lim, X0){
           const sN = S.compose(S.invert(C.applySeq(C.initState(), v.im.slice(0, mp[1]))),
                                C.applySeq(X0, v.nm.slice(0, mp[0])));
           const sw = drSide ? S.invert(sN) : sN;
-          if(!armSwitchOK(c2.cls, armPairs(sw, drAxis, x))) continue;
+          if(!armSwitchOK(c2.cls, armPairs(sw, drAxis, x), L.armMode || 'sub7', L.armPct != null ? L.armPct : 30)) continue;
         }
       }
       const better = !best || e2 < best.eo || (e2 === best.eo && (mt < best.mid
@@ -6502,7 +6555,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={armPairs,armSwitchOK,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={armPairs,armSwitchOK,sub7Of,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -7138,6 +7191,7 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
+  armPct: ['Switch only when the chance of a DR in 6 moves or fewer after the switch is at least this much. The chance is computed for the DR class, the ARM and the pairs, over every corner orientation and E-slice placement. 30% is close to the table.'],
   armSw: ['Keep a switch (the RZP on one side, the trigger and DR on the other) only when the state after the switch passes the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch.'],
   eoDet: ['F B-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
@@ -7647,6 +7701,7 @@ export default function DRFinderPlus(){
   const [rzpBefore,setRzpBefore]=useState(true), [rzpDuring,setRzpDuring]=useState(false);
   // RZP details: cut the switches (NISS from the RZP to the DR) that fail the ARM + pairs rule
   const [armSw,setArmSw]=useState(false), [openRzpD,setOpenRzpD]=useState(false);
+  const [armMode,setArmMode]=useState('sub7'), [armPct,setArmPct]=useState(30);
   // default trigger set: every group up to and including 'R U2 F2 R'
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
@@ -7854,7 +7909,7 @@ export default function DRFinderPlus(){
   const SV = {
     eoMax:[eoMax,setEoMax], rzpMax:[rzpMax,setRzpMax], drMax:[drMax,setDrMax], waEo:[waEo,setWaEo], waRzp:[waRzp,setWaRzp],
     nissEO:[nissEO,setNissEO], rzpBefore:[rzpBefore,setRzpBefore], rzpDuring:[rzpDuring,setRzpDuring], trg:[trg,setTrg],
-    armSw:[armSw,setArmSw],
+    armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct],
     subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
     fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
@@ -8205,7 +8260,7 @@ export default function DRFinderPlus(){
   // the DR reading settings (as Best solutions reads them), for the from filter and the recon
   const drLimR = { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw,
+    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw, armMode, armPct,
     efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE };
   const FROM_OPTS = {
     DR: [['all','all'],['eo','EO'],['wa','wrong-axis EO'],['ef','EO-free']],
@@ -8269,7 +8324,7 @@ export default function DRFinderPlus(){
       loose: fromNow !== 'all' && !rzpNow ? kindsOf({ dr: drTries, xs: xsTries, ps: psTries, zc: zcTries }) : null,
       strict: rzpNow ? kindsOf({ dr: [drLimR], xs: [xsSet], ps: [psSet], zc: [zcSet] }) : null };
   }, [fromNow, rzpNow, ltab, A, res, raw, resScr, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp,
-      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg, armSw,
+      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct,
       pairEO, pairEOMax, useRZP, efEom, efRzp, efTrg, subLimE, xsKey, zcKey, JSON.stringify(psSet)]);
   const kindsAt = x => { if(!fromKinds) return null;
     return (fromKinds.strict || fromKinds.loose).get(x.goal + '|' + A.fmt(x)) || new Set(); };
@@ -8411,13 +8466,13 @@ export default function DRFinderPlus(){
     try{
       return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
                                      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-                                     nissEO, rzpBefore, rzpDuring, triggers:trg, armSw,
+                                     nissEO, rzpBefore, rzpDuring, triggers:trg, armSw, armMode, armPct,
                                      pairEO, pairEOMax, useRZP, eoFree,
                                      efEom, efRzp, efTrg, subLim:subLimE,
                                      edh, wrongAxis, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
     }catch(e){ return []; }
   }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-      nissEO, rzpBefore, rzpDuring, trg, armSw,
+      nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct,
       pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
   // shown, since the finish search is bounded by it and a +1 list would not be complete
@@ -8655,7 +8710,7 @@ export default function DRFinderPlus(){
                 <Check on={rzpBefore} onChange={setRzpBefore}>NISS before step</Check>
                 <Check on={rzpDuring} onChange={setRzpDuring}>NISS during step</Check>
                 <Opener label="Triggers" count={trg.filter(Boolean).length+'/'+trg.length} onClick={()=>setOpenTrg('dr')}/>
-                <Opener label="Details" count={armSw ? <span className="cnt-s">ARM + pairs</span> : 'default'} onClick={()=>setOpenRzpD(true)}/>
+                <Opener label="Details" count={armSw ? <span className="cnt-s">{armMode === 'sub7' ? 'sub-7 \u2265 ' + armPct + '%' : 'ARM + pairs table'}</span> : 'default'} onClick={()=>setOpenRzpD(true)}/>
               </div>
             </Stage>
           </Branch>
@@ -9064,12 +9119,20 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>RZP details</span>
-            <button type="button" className="ghost" onClick={()=>setArmSw(false)}>Default</button>
+            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); }}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenRzpD(false)}>&times;</button>
           </div>
           <div className="modal-body">
             <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
-            <table className={'arm-t' + (armSw ? '' : ' dimmed')}>
+            <div className={'prow' + (armSw ? '' : ' dis')}><span>Rule</span>
+              <Seg small value={armMode} onChange={setArmMode} options={[['sub7','sub-7 rate'],['table','table']]}/></div>
+            <div className={'prow' + (armSw && armMode === 'sub7' ? '' : ' dis')}><span className="chk-l"><span>Sub-7 at least</span><Help k="armPct" name="Sub-7 at least"/></span>
+              <span className="zrow">
+                <input type="range" min={0} max={100} step={5} aria-label="Sub-7 at least"
+                       value={armPct} onChange={e=>setArmPct(+e.target.value)}/>
+                <span className="zval">{armPct}%</span>
+              </span></div>
+            <table className={'arm-t' + (armSw && armMode === 'table' ? '' : ' dimmed')}>
               <thead><tr><th>class</th><th>pairs</th><th>switch</th></tr></thead>
               <tbody>
                 <tr><td rowSpan={4}>4c4e</td><td>3+</td><td>always</td></tr>
@@ -9082,7 +9145,7 @@ export default function DRFinderPlus(){
                 <tr><td>4</td><td>21 31 43</td></tr>
               </tbody>
             </table>
-            <p className="note">Numbers are the ARM (corners, edges) after the switch. Other pair counts never switch; other classes are not cut.</p>
+            <p className="note">The table: numbers are the ARM (corners, edges) after the switch; other pair counts never switch, and other classes are not cut. The sub-7 rate is used for every class.</p>
           </div>
         </div>
       </div>)}
