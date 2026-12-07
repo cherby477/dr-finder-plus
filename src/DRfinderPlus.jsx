@@ -7054,10 +7054,24 @@ function Switch({ on, onChange, label }){
             onClick={e => { e.stopPropagation(); e.preventDefault(); onChange(!on); }}><span/></button>
   );
 }
+// Other names for the families, chosen in Settings: every place that shows the name (tabs,
+// headings, recon, All results, CSV, notes) goes through nmT.  The labels used inside the
+// program keep the standard names.
+const NAME_OPTS = {
+  xs: ['DR-Xs', 'DR-fe'],
+  ps: ['pseudo DR', 'DR-RLUD', 'DR-2s 8fe'],
+};
+let NAMES = { xs: 'DR-Xs', ps: 'pseudo DR' };
+function nmT(t){
+  if(typeof t !== 'string') return t;
+  if(NAMES.xs !== 'DR-Xs') t = t.replace(/DR-Xs/g, NAMES.xs);
+  if(NAMES.ps !== 'pseudo DR') t = t.replace(/[Pp]seudo DR/g, NAMES.ps);
+  return t;
+}
 function Check({ on, onChange, children, aria, help }){
   return (
     <div className="chk">            {/* only the switch itself toggles */}
-      <span className="chk-l"><span>{children}</span>{help && <Help k={help} name={aria || children}/>}</span>
+      <span className="chk-l"><span>{nmT(children)}</span>{help && <Help k={help} name={aria || children}/>}</span>
       <Switch on={on} onChange={onChange} label={aria || children}/>
     </div>
   );
@@ -7127,7 +7141,7 @@ function Help({ k, name }){
             onClick={e=>{ e.stopPropagation(); e.preventDefault(); if(tip) setTip(null); else show(); }}>?</button>
     {tip && (
       <div id={id} role="tooltip" className={'tip' + (tip.below ? ' below' : '')} style={{ left: tip.x, top: tip.y }}>
-        <p>{h[0]}</p>{h[1] && <div className="tip-eg">{h[1]}</div>}
+        <p>{nmT(h[0])}</p>{h[1] && <div className="tip-eg">{nmT(h[1])}</div>}
       </div>)}
   </>);
 }
@@ -7139,12 +7153,12 @@ function BrkOpts({ t, setT, off }){   // off: dimmed, but the notes still open
       <span className={off ? 'dis' : ''}><Switch on={t[k]} onChange={v=>setT(o=>({ ...o, [k]: v }))} label={name}/></span>
     </div>));
 }
-function Seg({ value, options, onChange, small, inline }){
+function Seg({ value, options, onChange, small, inline, raw }){   // raw: labels as given (no renaming)
   return (
     <div className={'seg' + (small ? ' sm' : '') + (inline ? ' inline' : '')} role="radiogroup">
       {options.map(([k, l]) => (
         <button type="button" key={k} role="radio" aria-checked={value === k}
-                className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>))}
+                className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{raw ? l : nmT(l)}</button>))}
     </div>
   );
 }
@@ -7213,7 +7227,7 @@ function Branch({ name, path, tag, on, setOn, sum, open, onOpen, children, help 
         <button type="button" className="br-tg" onClick={onOpen} aria-expanded={open}>
           <Car open={open}/>
           <span className="br-txt">
-            <span className="br-l1"><span className="br-n">{path || name}</span>
+            <span className="br-l1"><span className="br-n">{nmT(path || name)}</span>
               {tag && <span className="br-tag">{tag}</span>}</span>
           </span>
         </button>
@@ -7263,7 +7277,7 @@ function Slider({ label, value, max, onChange, color, plus, min = 0, show }){
 function Stage({ k, name, right, off, children, help }){
   return (
     <div className={'stg' + (off ? ' off' : '')} style={{ '--c': STAGE_C[k] }}>
-      <div className="stg-hd"><span className="stg-dot"/><span className="stg-name">{name}</span>
+      <div className="stg-hd"><span className="stg-dot"/><span className="stg-name">{nmT(name)}</span>
         {help && <span className="stg-q"><Help k={help} name={name}/></span>}{right}</div>
       <div className="stg-body">{children}</div>
     </div>
@@ -7289,7 +7303,7 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 3;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
                    seoName:'Slice EO', seoOther:'', misName:'misoriented sEO', misOther:'',
                    drLabel:'bare', rzpOwn:true, rzpComma:false,
@@ -7479,7 +7493,7 @@ function reconParts(q, f = PREF_DEF){
     const cn = f.count === 'total' ? '' + n : f.count === 'step' ? '' + st
              : f.count === 'both' ? st + '/' + n : '';
     const c = cn ? ' ' + (f.paren ? '(' + cn + ')' : cn) : '';
-    return { mv, com: L + c, stage: stageOf(lab) };
+    return { mv, com: nmT(L) + c, stage: stageOf(lab) };
   });
   const w = f.align ? Math.max(...parts.filter(p => !p.bare).map(p => p.mv.length)) : 0;
   for(const p of parts) p.mvP = f.align ? p.mv.padEnd(w) : p.mv;
@@ -7641,6 +7655,9 @@ export default function DRFinderPlus(){
            return { ...PREF_DEF, ...v }; } }catch(e){}
     return { ...PREF_DEF };
   });
+  // the family names chosen in Settings, for nmT (set on every render, before the children)
+  NAMES = { xs: NAME_OPTS.xs.includes(pref.nameXs) ? pref.nameXs : 'DR-Xs',
+            ps: NAME_OPTS.ps.includes(pref.namePs) ? pref.namePs : 'pseudo DR' };
   const setPref = patch => setPrefRaw(o => { const n = { ...o, ...patch };
     try{ localStorage.setItem('drfp-settings', JSON.stringify(n)); }catch(e){} return n; });
   // the EO-free table comes from the engine; declare it before anything reads it
@@ -8225,7 +8242,8 @@ export default function DRFinderPlus(){
     : LABEL[x.goal] + ' (' + AX[x.coFace != null ? x.coFace : x.axis] + (x.htr ? ', ' + x.htr : '') + ')';
   // the All results type column: DR-Xs and pseudo DR always with colour and face, as the
   // solver sees them (traded on the inverse: a row played on the inverse, or mostly so)
-  const typeOf = x => {
+  const typeOf = x => nmT(typeOf0(x));
+  const typeOf0 = x => {
     if(!/^fe/.test(x.goal) && x.goal !== 'pseudo')
       return LABEL[x.goal] + ' ' + AX[x.coFace != null ? x.coFace : x.axis] + (x.htr ? ' ' + x.htr : '');
     const cf = cfOf(x);
@@ -8473,7 +8491,7 @@ export default function DRFinderPlus(){
   const Best = ({ id, name, g: g0, stale }) => { const cap = capOf(id), g = capG(g0, cap); return cap && g0.best > cap
     ? <Empty name={name} msg={overMsg(cap)}/> : (
     <section className="rcard">
-      <div className="rcard-hd"><h2>{name}</h2>
+      <div className="rcard-hd"><h2>{nmT(name)}</h2>
         <span className="best"><b>{g.best}</b> moves</span></div>
       <p className="stat">{g.opt.length} at {g.best}, {g.plus.length} at {g.best + 1}</p>
       {stale && <p className="stat">Settings changed since the search.</p>}
@@ -8516,7 +8534,7 @@ export default function DRFinderPlus(){
       <Opener label="qt limits" count={qtCountOf(f)}
               onClick={()=>{ setQtFam(f); setDview('qt'); setOpenSub(true); }}/>
     </Stage>); };
-  const Empty = ({ name, msg }) => (<div className="empty"><b>{name}</b><span>{msg}</span></div>);
+  const Empty = ({ name, msg }) => (<div className="empty"><b>{nmT(name)}</b><span>{nmT(msg)}</span></div>);
 
   return (
     <div className={'wrap' + (pref.theme === 'light' ? ' light' : '') + ' sz-' + pref.size
@@ -8546,7 +8564,7 @@ export default function DRFinderPlus(){
         </div>
         <div className="scr-st">
           {err ? <span className="err">{err}</span>
-               : busy ? <><span>{busy}</span><span className="pc">{Math.floor(pct)}%{etaText()}</span></>
+               : busy ? <><span>{nmT(busy)}</span><span className="pc">{Math.floor(pct)}%{etaText()}</span></>
                : null}
         </div>
       </div>
@@ -8753,7 +8771,7 @@ export default function DRFinderPlus(){
           <div className="modal-bg mid" onClick={()=>setNoRe(staleKey)}>
             <div className="ask" role="alertdialog" aria-label="Search again" onClick={e=>e.stopPropagation()}>
               <p>Some results are from the old settings ({Object.entries(staleOf).filter(([, v]) => v)
-                .map(([k]) => ({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[k]).join(', ')}).
+                .map(([k]) => nmT(({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[k])).join(', ')}).
                 Search them again?</p>
               <div className="ask-bt">
                 <button type="button" className="ghost" onClick={()=>setNoRe(staleKey)}>No</button>
@@ -8776,7 +8794,7 @@ export default function DRFinderPlus(){
 
           {on.pseudo && (psRoute && !(capOf('ps') && psRoute.total > capOf('ps'))
             ? <section className="rcard">
-                <div className="rcard-hd"><h2>Pseudo DR</h2>
+                <div className="rcard-hd"><h2>{nmT('Pseudo DR')}</h2>
                   <span className="best"><b>{psRoute.total}</b> moves</span></div>
                 {psStale && staleNote && <p className="stat">Settings changed since the search.</p>}
                 <SolCard pref={prefR} q={psRoute} onCopy={k => copyQ('ps', psRoute, k)} copied={cpOf('ps')}/>
@@ -8827,6 +8845,13 @@ export default function DRFinderPlus(){
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenPref(false)}>&times;</button>
           </div>
           <div className="modal-body pref">
+            <h3>Names</h3>
+            <div className="prow"><span>DR-Xs</span>
+              <Seg small raw value={NAMES.xs} onChange={v=>setPref({ nameXs: v })}
+                   options={NAME_OPTS.xs.map(n => [n, n])}/></div>
+            <div className="prow"><span>pseudo DR</span>
+              <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
+                   options={NAME_OPTS.ps.map(n => [n, n])}/></div>
             <h3>Recon</h3>
             <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
             <div className="prow"><span>Comment mark</span>
@@ -8875,7 +8900,7 @@ export default function DRFinderPlus(){
                    options={[['axis','DR (FB, 4b2,2e)'],['sub','DR (4b2,2e)'],['bare','4b2,2e']]}/></div>
             <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
 
-            <h4>DR-Xs / pseudo DR / DR-0cXe</h4>
+            <h4>{nmT('DR-Xs / pseudo DR / DR-0cXe')}</h4>
             <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
             <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
             <div className={'sub-set' + (pref.famSub === false && pref.famCF === false ? ' dis' : '')}>
@@ -8914,7 +8939,7 @@ export default function DRFinderPlus(){
                    options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
 
             <h3>Search</h3>
-            <div className="prow"><span>DR-Xs rows finished per family</span>
+            <div className="prow"><span>{nmT('DR-Xs rows finished per family')}</span>
               <Seg small inline value={pref.feMax} onChange={v=>setPref({ feMax: v })}
                    options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
             <div className="prow"><span>DR-0cXe rows finished per family</span>
@@ -8928,7 +8953,7 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenXsT(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>DR-Xs triggers</span>
+            <span>{nmT('DR-Xs triggers')}</span>
             <button type="button" className="ghost" onClick={()=>{setXsTrg(TRG.map(()=>true)); setXsFeTrg(A.XS_FE_TRIGGERS.map(()=>true));}}>All</button>
             <button type="button" className="ghost" onClick={()=>{setXsTrg(TRG.map(()=>false)); setXsFeTrg(A.XS_FE_TRIGGERS.map(()=>false));}}>None</button>
             <button type="button" className="ghost" onClick={()=>{setXsTrg(null); setXsFeTrg(null);}}>Default</button>
@@ -8943,7 +8968,7 @@ export default function DRFinderPlus(){
                   <span className="mv">{t}</span><span className="k">{TRGDRM[i]}</span>
                 </button>))}
             </div>
-            <h3>DR-Xs triggers</h3>
+            <h3>{nmT('DR-Xs triggers')}</h3>
             <div className="trg">
               {A && A.XS_FE_TRIGGERS.map((t,i)=>(
                 <button type="button" key={i} className={'chip'+(xsFeE[i]?' on':'')} aria-pressed={!!xsFeE[i]}
@@ -8959,7 +8984,7 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenEO(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>{{ dr:'EO details', ps:'pseudo DR: EO details', zc:'DR-0cXe: EO details' }[openEO]}</span>
+            <span>{nmT({ dr:'EO details', ps:'pseudo DR: EO details', zc:'DR-0cXe: EO details' }[openEO])}</span>
             <button type="button" className="ghost" onClick={()=>{eoD.setPair(true);eoD.setPairMax(5);}}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenEO(false)}>&times;</button>
           </div>
@@ -8976,7 +9001,7 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>{dview === 'sub' ? 'HTR subset limits'
-                   : dview === 'qt' ? ({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset qt limits'
+                   : dview === 'qt' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset qt limits'
                    : 'DR details'}</span>
             <button type="button" className="ghost" onClick={()=>{
               if(dview !== 'qt'){ setSubOn(true); setSubLim({...A.SUB_DEF}); }
@@ -9086,7 +9111,7 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenSpan(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>From one {openSpan === 'xs' ? 'RZP-Xs' : 'RZP'} ({({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[openSpan]})</span>
+            <span>From one {openSpan === 'xs' ? 'RZP-Xs' : 'RZP'} ({nmT(({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[openSpan])})</span>
             <button type="button" className="ghost" onClick={()=>spanSet(openSpan, { on: false, n: 1 })}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenSpan(false)}>&times;</button>
           </div>
