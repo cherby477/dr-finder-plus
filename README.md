@@ -48,10 +48,6 @@ The (?) buttons next to some settings explain them in more detail.
 - The pseudo DR finish is the best one found within a time limit, so it is not always optimal.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
-## Thanks
-
-The routes follow ideas from the FMC community. They include torchlight's wrong-axis EO to DR, and Kai Yamamoto's EO-Shifting and EO-Slice.
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
