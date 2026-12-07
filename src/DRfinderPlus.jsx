@@ -1,0 +1,9214 @@
+import { useState, useMemo, useEffect, useRef, Fragment } from "react";
+
+// ==== engine (bundled) ====
+// A plain function, so the same source can also be started inside a Web Worker
+// (see callEngine below): the search then runs off the page and the tabs stay usable.
+function __drEngine(){
+const C = (()=>{
+// ============================================================
+// CUBE MODEL for EDH finder
+// Edge slots : 0=UF 1=UB 2=UL 3=UR 4=DF 5=DB 6=DL 7=DR 8=FL 9=FR 10=BL 11=BR
+// Corner slots: 0=UFR 1=UFL 2=UBL 3=UBR 4=DFR 5=DFL 6=DBL 7=DBR
+// Axis ids   : 0 = UD, 1 = RL, 2 = FB
+// ============================================================
+
+const MOVES = ['U','U2',"U'",'D','D2',"D'",'R','R2',"R'",'L','L2',"L'",'F','F2',"F'",'B','B2',"B'"];
+const MOVE_INV = {U:"U'","U'":'U',U2:'U2',D:"D'","D'":'D',D2:'D2',
+  R:"R'","R'":'R',R2:'R2',L:"L'","L'":'L',L2:'L2',
+  F:"F'","F'":'F',F2:'F2',B:"B'","B'":'B',B2:'B2'};
+const MOVE_FACE = {}; for (const m of MOVES) MOVE_FACE[m] = m[0];
+const FACE_AXIS = {U:0,D:0,R:1,L:1,F:2,B:2};
+const MOVE_AXIS = {}; for (const m of MOVES) MOVE_AXIS[m] = FACE_AXIS[m[0]];
+const AXIS_NAME = ['U/D','R/L','F/B'];
+const AXIS_KEY  = ['UD','RL','FB'];
+
+// amount: 1 = cw, 2 = half, 3 = ccw
+const MOVE_AMT = {}; for (const m of MOVES) MOVE_AMT[m] = m.length===1?1:(m[1]==='2'?2:3);
+function mkMove(face, amt){ return face + (amt===1?'':(amt===2?'2':"'")); }
+
+// ---------- edge move table (permutation + per-axis flips) ----------
+const MT = {
+  U:  {cy:[[0,2,1,3]],    fFB:[],         fUD:[0,2,1,3],  fRL:[]},
+  U2: {cy:[[0,1],[2,3]],  fFB:[],         fUD:[],         fRL:[]},
+  D:  {cy:[[4,7,5,6]],    fFB:[],         fUD:[4,7,5,6],  fRL:[]},
+  D2: {cy:[[4,5],[6,7]],  fFB:[],         fUD:[],         fRL:[]},
+  F:  {cy:[[0,9,4,8]],    fFB:[0,9,4,8],  fUD:[],         fRL:[]},
+  F2: {cy:[[0,4],[8,9]],  fFB:[],         fUD:[],         fRL:[]},
+  B:  {cy:[[1,10,5,11]],  fFB:[1,10,5,11],fUD:[],         fRL:[]},
+  B2: {cy:[[1,5],[10,11]],fFB:[],         fUD:[],         fRL:[]},
+  L:  {cy:[[2,8,6,10]],   fFB:[],         fUD:[],         fRL:[2,8,6,10]},
+  L2: {cy:[[2,6],[8,10]], fFB:[],         fUD:[],         fRL:[]},
+  R:  {cy:[[3,11,7,9]],   fFB:[],         fUD:[],         fRL:[3,11,7,9]},
+  R2: {cy:[[3,7],[9,11]], fFB:[],         fUD:[],         fRL:[]},
+  "U'":{cy:[[0,3,1,2]],   fFB:[],         fUD:[0,3,1,2],  fRL:[]},
+  "D'":{cy:[[4,6,5,7]],   fFB:[],         fUD:[4,6,5,7],  fRL:[]},
+  "F'":{cy:[[0,8,4,9]],   fFB:[0,8,4,9],  fUD:[],         fRL:[]},
+  "B'":{cy:[[1,11,5,10]], fFB:[1,11,5,10],fUD:[],         fRL:[]},
+  "L'":{cy:[[2,10,6,8]],  fFB:[],         fUD:[],         fRL:[2,10,6,8]},
+  "R'":{cy:[[3,9,7,11]],  fFB:[],         fUD:[],         fRL:[3,9,7,11]},
+};
+// EPERM[mv][p] = source slot (content of src goes to p)
+const EPERM = {}, EFLIP = {};  // EFLIP[mv][axis] = Uint8Array(12) applied at destination
+for (const mv of MOVES){
+  const src = new Int8Array(12); for(let i=0;i<12;i++) src[i]=i;
+  for (const cy of MT[mv].cy){
+    if (cy.length===4){ const [i,j,k,l]=cy; src[j]=i; src[k]=j; src[l]=k; src[i]=l; }
+    else { const [i,j]=cy; src[j]=i; src[i]=j; }
+  }
+  EPERM[mv]=src;
+  const f=[new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)];
+  for(const p of MT[mv].fUD) f[0][p]=1;
+  for(const p of MT[mv].fRL) f[1][p]=1;
+  for(const p of MT[mv].fFB) f[2][p]=1;
+  EFLIP[mv]=f;
+}
+
+// ---------- facelets (only used to derive corner tables) ----------
+// U(0-8) R(9-17) F(18-26) D(27-35) L(36-44) B(45-53)
+const SM = {
+  U:   [[6,0,2,8],[7,3,1,5],[18,36,45,9],[19,37,46,10],[20,38,47,11]],
+  U2:  [[6,2],[8,0],[7,1],[5,3],[18,45],[9,36],[19,46],[10,37],[20,47],[11,38]],
+  "U'":[[6,8,2,0],[7,5,1,3],[18,9,45,36],[19,10,46,37],[20,11,47,38]],
+  D:   [[29,35,33,27],[28,32,34,30],[26,17,53,44],[15,51,42,24],[25,16,52,43]],
+  D2:  [[29,33],[27,35],[28,34],[30,32],[26,53],[44,17],[15,42],[24,51],[25,52],[43,16]],
+  "D'":[[29,27,33,35],[28,30,34,32],[26,44,53,17],[15,24,42,51],[25,43,52,16]],
+  F:   [[18,20,26,24],[19,23,25,21],[8,15,27,38],[9,29,44,6],[7,12,28,41]],
+  F2:  [[18,26],[20,24],[19,25],[21,23],[8,27],[15,38],[9,44],[29,6],[7,28],[12,41]],
+  "F'":[[18,24,26,20],[19,21,25,23],[8,38,27,15],[9,6,44,29],[7,41,28,12]],
+  B:   [[45,47,53,51],[46,50,52,48],[2,36,33,17],[11,0,42,35],[1,39,34,14]],
+  B2:  [[45,53],[47,51],[46,52],[48,50],[2,33],[17,36],[11,42],[0,35],[1,34],[14,39]],
+  "B'":[[45,51,53,47],[46,48,52,50],[2,17,33,36],[11,35,42,0],[1,14,34,39]],
+  R:   [[9,11,17,15],[10,14,16,12],[8,45,35,26],[20,2,51,29],[5,48,32,23]],
+  R2:  [[9,17],[11,15],[10,16],[12,14],[8,35],[26,45],[20,51],[2,29],[5,32],[23,48]],
+  "R'":[[9,15,17,11],[10,12,16,14],[8,26,35,45],[20,29,51,2],[5,23,32,48]],
+  L:   [[38,44,42,36],[37,41,43,39],[6,24,33,47],[18,27,53,0],[3,21,30,50]],
+  L2:  [[38,42],[36,44],[37,43],[39,41],[6,33],[47,24],[18,53],[0,27],[3,30],[50,21]],
+  "L'":[[38,36,42,44],[37,39,43,41],[6,47,33,24],[18,0,53,27],[3,50,30,21]],
+};
+// corner slot -> 3 facelets, ordered so index 0 is the U/D facelet
+const CF = [
+  [ 8,  9, 20], // 0 UFR : U R F
+  [ 6, 18, 38], // 1 UFL : U F L
+  [ 0, 36, 47], // 2 UBL : U L B
+  [ 2, 45, 11], // 3 UBR : U B R
+  [29, 26, 15], // 4 DFR : D F R
+  [27, 44, 24], // 5 DFL : D L F
+  [33, 53, 42], // 6 DBL : D B L
+  [35, 17, 51], // 7 DBR : D R B
+];
+const FACELET_FACE = f => Math.floor(f/9);                 // 0U 1R 2F 3D 4L 5B
+const FACELET_AXIS = f => [0,1,2,0,1,2][FACELET_FACE(f)];
+// SLOT_AXES[p][j] = axis of the j-th facelet of slot p
+const SLOT_AXES = CF.map(t => t.map(FACELET_AXIS));
+// IDX[axis][p] = index within slot p's triple whose facelet lies on that axis
+const IDX = [0,1,2].map(a => CF.map((t,p)=> SLOT_AXES[p].indexOf(a)));
+
+function faceletApply(st, mv){
+  const r = st.slice();
+  for (const cy of SM[mv]){
+    if (cy.length===4){ const [a,b,c,d]=cy; r[b]=st[a]; r[c]=st[b]; r[d]=st[c]; r[a]=st[d]; }
+    else { const [a,b]=cy; r[b]=st[a]; r[a]=st[b]; }
+  }
+  return r;
+}
+// CPERM[mv][p] = source slot, CTW[mv][p] = twist added at destination p
+const CPERM = {}, CTW = {};
+{
+  const solved = []; for(let i=0;i<54;i++) solved.push(i);
+  // colour of facelet index in solved state = its face
+  const homeSet = CF.map(t => t.map(FACELET_FACE).slice().sort((a,b)=>a-b).join(','));
+  for (const mv of MOVES){
+    const st = faceletApply(solved, mv);   // st[p] = facelet that now sits at position p
+    const cp = new Int8Array(8), tw = new Int8Array(8);
+    for (let p=0;p<8;p++){
+      const cols = CF[p].map(f => FACELET_FACE(st[f]));
+      const key = cols.slice().sort((a,b)=>a-b).join(',');
+      const piece = homeSet.indexOf(key);
+      cp[p] = piece;
+      // rotation: home sticker j of `piece` sits at slot index (j+tw)%3
+      // slot index 0 of p currently holds colour cols[0]; find its home index in piece
+      const homeCols = CF[piece].map(FACELET_FACE);
+      const j = homeCols.indexOf(cols[0]);
+      tw[p] = (0 - j + 3) % 3;   // (j + tw) % 3 === 0
+    }
+    CPERM[mv]=cp; CTW[mv]=tw;
+  }
+}
+
+// ---------- state ----------
+function initState(){
+  return {
+    ep:new Int8Array([0,1,2,3,4,5,6,7,8,9,10,11]),
+    eo:[new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)], // by axis
+    cp:new Int8Array([0,1,2,3,4,5,6,7]),
+    co:new Uint8Array(8),   // rotation; equals orientation wrt UD axis
+  };
+}
+function applyMove(s, mv){
+  const es=EPERM[mv], fl=EFLIP[mv], cs=CPERM[mv], ct=CTW[mv];
+  const ep=new Int8Array(12), eo=[new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)];
+  for(let p=0;p<12;p++){ const q=es[p]; ep[p]=s.ep[q];
+    eo[0][p]=s.eo[0][q]^fl[0][p]; eo[1][p]=s.eo[1][q]^fl[1][p]; eo[2][p]=s.eo[2][q]^fl[2][p]; }
+  const cp=new Int8Array(8), co=new Uint8Array(8);
+  for(let p=0;p<8;p++){ const q=cs[p]; cp[p]=s.cp[q]; co[p]=(s.co[q]+ct[p])%3; }
+  return {ep,eo,cp,co};
+}
+function applySeq(s, mvs){ let r=s; for(const m of mvs) r=applyMove(r,m); return r; }
+function parseScramble(t){ return t.trim().split(/\s+/).filter(m=>MOVES.includes(m)); }
+function invertSeq(m){ return [...m].reverse().map(x=>MOVE_INV[x]); }
+
+// ---------- derived properties ----------
+// slice pieces / positions for each axis (slice perpendicular to that axis)
+const SLICE = [ [8,9,10,11], [0,1,4,5], [2,3,6,7] ]; // UD->E, RL->M, FB->S
+const IN_SLICE = [0,1,2].map(a=>{ const s=new Uint8Array(12); for(const p of SLICE[a]) s[p]=1; return s; });
+
+function badEdges(s, axis){ let n=0; const e=s.eo[axis]; for(let p=0;p<12;p++) n+=e[p]; return n; }
+function eoSolved(s, axis){ const e=s.eo[axis]; for(let p=0;p<12;p++) if(e[p]) return false; return true; }
+
+// corner orientation wrt axis d at slot p
+function coAxis(s, d, p){ return ((IDX[d][s.cp[p]] + s.co[p]) - IDX[d][p] + 6) % 3; }
+function badCorners(s, d){ let n=0; for(let p=0;p<8;p++) if(coAxis(s,d,p)!==0) n++; return n; }
+// DR edges: number of misplaced pieces relative to slice(d)  (0,2,4,6,8)
+function badDrEdges(s, d){
+  const inS=IN_SLICE[d]; let out=0;
+  for(const p of SLICE[d]) if(!inS[s.ep[p]]) out++;
+  return out*2;
+}
+function drm(s, d){ return {e:badDrEdges(s,d), c:badCorners(s,d)}; }
+function isDR(s, d){ return badDrEdges(s,d)===0 && badCorners(s,d)===0; }
+
+// ARM for DR axis d with third axis f (f = the axis that is neither d nor the EO axis)
+function arm(s, d, f){
+  let c=0;
+  for(let p=0;p<8;p++){
+    const j = (IDX[d][s.cp[p]] + s.co[p]) % 3;    // slot index holding the d-coloured sticker
+    if (SLOT_AXES[p][j] === f) c++;
+  }
+  let e=0; const inD=IN_SLICE[d];
+  for(const p of SLICE[f]) if(inD[s.ep[p]]) e++;
+  return {e,c};
+}
+
+return {MOVES,MOVE_INV,MOVE_FACE,FACE_AXIS,MOVE_AXIS,AXIS_NAME,AXIS_KEY,MOVE_AMT,mkMove,EPERM,EFLIP,SLOT_AXES,IDX,CPERM,CTW,initState,applyMove,applySeq,parseScramble,invertSeq,SLICE,IN_SLICE,badEdges,eoSolved,coAxis,badCorners,badDrEdges,drm,isDR,arm,SM};
+})();
+
+const H = (()=>{
+// HTR corner subset classification (corner permutation only, in a UD-domino frame)
+// corner slots 0=UFR 1=UFL 2=UBL 3=UBR 4=DFR 5=DFL 6=DBL 7=DBR
+
+const FACT=[1,1,2,6,24,120,720,5040,40320];
+function permIndex(p){           // Lehmer code rank of an 8-permutation
+  let r=0;
+  for(let i=0;i<8;i++){ let c=0; for(let j=i+1;j<8;j++) if(p[j]<p[i]) c++; r+=c*FACT[7-i]; }
+  return r;
+}
+function indexPerm(idx){
+  const avail=[0,1,2,3,4,5,6,7], p=new Int8Array(8);
+  for(let i=0;i<8;i++){ const f=FACT[7-i]; const k=Math.floor(idx/f); idx%=f; p[i]=avail[k]; avail.splice(k,1); }
+  return p;
+}
+function compose(a,b){ const r=new Int8Array(8); for(let i=0;i<8;i++) r[i]=a[b[i]]; return r; }
+
+// corner permutation induced by each domino move (perm[p] = source slot)
+const DOMINO_MOVES = ['U','U2',"U'",'D','D2',"D'",'R2','L2','F2','B2'];
+const HALF_MOVES   = ['U2','D2','R2','L2','F2','B2'];
+const CPM = {};
+for(const m of C.MOVES){
+  const s = C.applySeq(C.initState(), [m]);
+  CPM[m] = Int8Array.from(s.cp);   // cp[p] = piece at p  == source slot
+}
+function applyPerm(p, m){ return compose(p, CPM[m]); }   // (p ∘ move)
+
+// ---- reachable corner permutations of the domino group ----
+// ---- QT distance to HTR corners (half turns free, U/D quarter turns cost 1) ----
+function buildQT(){
+  const QT = new Int8Array(40320).fill(-1);
+  // H = half-turn corner group
+  const H=[]; { const seen=new Set(); let q=[new Int8Array([0,1,2,3,4,5,6,7])]; seen.add(permIndex(q[0]));
+    while(q.length){ const nq=[]; for(const p of q) for(const m of HALF_MOVES){ const r=applyPerm(p,m); const i=permIndex(r);
+      if(!seen.has(i)){ seen.add(i); nq.push(r);} } q=nq; }
+    for(const i of seen) H.push(i); }
+  let frontier=[]; for(const i of H){ QT[i]=0; frontier.push(indexPerm(i)); }
+  let d=0;
+  while(frontier.length){
+    d++;
+    const next=[];
+    for(const p of frontier){
+      for(const m of ['U',"U'",'D',"D'"]){
+        let r=applyPerm(p,m);
+        // then close under free half turns
+        const stack=[r];
+        while(stack.length){
+          const x=stack.pop(); const xi=permIndex(x);
+          if(QT[xi]>=0) continue;
+          QT[xi]=d; next.push(x);
+          for(const h of HALF_MOVES) stack.push(applyPerm(x,h));
+        }
+      }
+    }
+    frontier=next;
+  }
+  return {QT,H};
+}
+// tetrads
+const TETRAD = new Int8Array([0,1,0,1,1,0,1,0]); // A={0,2,5,7} B={1,3,4,6}
+function tetradN(p){ let k=0; for(let i=0;i<8;i++) if(TETRAD[i]===0 && TETRAD[p[i]]===1) k++; return 2*k; }
+function badPositions(p){ const r=[]; for(let i=0;i<8;i++) if(TETRAD[i]!==TETRAD[p[i]]) r.push(i); return r; }
+
+const AXIS_SIDE = [ // slot -> side (0/1) for UD, RL, FB
+  [0,0,0,0,1,1,1,1],   // U=0 D=1
+  [0,1,1,0,0,1,1,0],   // R=0 L=1
+  [0,0,1,1,0,0,1,1],   // F=0 B=1
+];
+function distTriple(p){
+  const bad = badPositions(p);
+  const t=[];
+  for(let a=0;a<3;a++){ let k=0; for(const q of bad) if(AXIS_SIDE[a][q]===0) k++; t.push(Math.min(k,bad.length-k)); }
+  t.sort((x,y)=>x-y); return t.join('');
+}
+
+return {permIndex,indexPerm,DOMINO_MOVES,HALF_MOVES,buildQT,tetradN,badPositions,distTriple};
+})();
+
+const S = (()=>{
+
+// ================= state algebra =================
+const MSTATE = {}; for(const m of C.MOVES) MSTATE[m] = C.applySeq(C.initState(), [m]);
+// eo may be null: EO is no longer inspected once the EO step is finished, so the
+// three flip arrays are simply not carried through the RZP / DR search.
+function compose(a,b){
+  const ep=new Int8Array(12);
+  const keep = a.eo!==null && b.eo!==null;
+  const eo = keep? [new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)] : null;
+  if(keep){ const a0=a.eo[0],a1=a.eo[1],a2=a.eo[2],b0=b.eo[0],b1=b.eo[1],b2=b.eo[2],e0=eo[0],e1=eo[1],e2=eo[2];
+    for(let p=0;p<12;p++){ const q=b.ep[p]; ep[p]=a.ep[q]; e0[p]=a0[q]^b0[p]; e1[p]=a1[q]^b1[p]; e2[p]=a2[q]^b2[p]; } }
+  else for(let p=0;p<12;p++) ep[p]=a.ep[b.ep[p]];
+  const cp=new Int8Array(8), co=new Uint8Array(8);
+  for(let p=0;p<8;p++){ const q=b.cp[p]; cp[p]=a.cp[q]; co[p]=(a.co[q]+b.co[p])%3; }
+  return {ep,eo,cp,co};
+}
+function invert(a){
+  const ep=new Int8Array(12);
+  const eo = a.eo? [new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)] : null;
+  for(let p=0;p<12;p++){ const q=a.ep[p]; ep[q]=p;
+    if(eo){ eo[0][q]=a.eo[0][p]; eo[1][q]=a.eo[1][p]; eo[2][q]=a.eo[2][p]; } }
+  const cp=new Int8Array(8), co=new Uint8Array(8);
+  for(let p=0;p<8;p++){ const q=a.cp[p]; cp[q]=p; co[q]=(3-a.co[p])%3; }
+  return {ep,eo,cp,co};
+}
+const rightMul = (s,m)=>compose(s, MSTATE[m]);
+const leftMulInv = (s,m)=>compose(MSTATE[C.MOVE_INV[m]], s);
+
+// ================= coordinates =================
+const C12_4=[]; { // combination rank of 4-subset of 12
+  const bin=[]; for(let n=0;n<=12;n++){ bin[n]=[]; for(let k=0;k<=4;k++) bin[n][k]= (k===0)?1:(n<k?0:bin[n-1][k-1]+bin[n-1][k]); }
+  C12_4.bin=bin;
+}
+function combRank(pos){ // pos: sorted array of 4 positions
+  let r=0,k=4;
+  for(let i=11;i>=0 && k>0;i--){ if(pos.includes(i)){ k--; } else { r += C12_4.bin[i][k-1] ? 0:0; } }
+  // simpler direct rank
+  r=0; let kk=3;
+  for(let i=11;i>=0;i--){ if(pos.includes(i)){ r+=C12_4.bin[i][kk]; kk--; if(kk<0) break; } }
+  return r;
+}
+const COMB_LIST=[]; const COMB_ID=new Map();
+{ for(let a=0;a<12;a++)for(let b=a+1;b<12;b++)for(let c=b+1;c<12;c++)for(let d=c+1;d<12;d++){
+    const key=a*1728+b*144+c*12+d; COMB_ID.set(key, COMB_LIST.length); COMB_LIST.push([a,b,c,d]); } }
+function combIdx(arr){ const s=arr.slice().sort((x,y)=>x-y); return COMB_ID.get(s[0]*1728+s[1]*144+s[2]*12+s[3]); }
+
+function combCoord(s,d){ const out=[]; for(let p=0;p<12;p++) if(C.IN_SLICE[d][s.ep[p]]) out.push(p); return combIdx(out); }
+function coCoord(s,d){ let r=0; for(let p=6;p>=0;p--) r=r*3+C.coAxis(s,d,p); return r; }
+
+// transition tables
+const CB_MOVE = {};   // CB_MOVE[mv] : Int16Array(495)
+for(const mv of C.MOVES){
+  const t=new Int16Array(495); const src=C.EPERM[mv];
+  for(let i=0;i<495;i++){ const set=new Uint8Array(12); for(const p of COMB_LIST[i]) set[p]=1;
+    const out=[]; for(let p=0;p<12;p++) if(set[src[p]]) out.push(p); t[i]=combIdx(out); }
+  CB_MOVE[mv]=t;
+}
+const CO_MOVE = [0,1,2].map(d=>{
+  const tab={};
+  for(const mv of C.MOVES){
+    const t=new Int16Array(2187); const src=C.CPERM[mv], tw=C.CTW[mv];
+    const delta=new Int8Array(8);
+    for(let p=0;p<8;p++) delta[p]=((C.IDX[d][src[p]]+tw[p]-C.IDX[d][p])%3+3)%3;
+    for(let i=0;i<2187;i++){
+      const v=new Int8Array(8); let x=i,sum=0;
+      for(let p=0;p<7;p++){ v[p]=x%3; x=(x-v[p])/3; sum+=v[p]; }
+      v[7]=(3-sum%3)%3;
+      let r=0; for(let p=6;p>=0;p--) r=r*3+((v[src[p]]+delta[p])%3);
+      t[i]=r;
+    }
+    tab[mv]=t;
+  }
+  return tab;
+});
+const coMoveTable=d=>CO_MOVE[d];
+const cbMoveTable=()=>CB_MOVE;
+function eoMoveSet(eoAxis){
+  const set=[];
+  for(const f of ['U','D','R','L','F','B']){
+    if(C.FACE_AXIS[f]===eoAxis) set.push(f+'2');
+    else { set.push(f); set.push(f+'2'); set.push(f+"'"); }
+  }
+  return set;
+}
+// ---- DR distance table (within the EO group) ----
+const DR_TAB = {};
+function drTable(eoAxis, drAxis){
+  const key=eoAxis+'_'+drAxis; if(DR_TAB[key]) return DR_TAB[key];
+  const mv=eoMoveSet(eoAxis);
+  const N=2187*495, tab=new Uint8Array(N).fill(255);
+  const goalComb = combIdx(C.SLICE[drAxis]);
+  const start = 0*495+goalComb;
+  tab[start]=0;
+  const co=CO_MOVE[drAxis];
+  const cot=mv.map(m=>co[m]), cbt=mv.map(m=>CB_MOVE[m]), NM=mv.length;
+  const q=new Int32Array(N); let head=0, tail=0, levelEnd=1;
+  q[tail++]=start;
+  let d=0;
+  while(head<tail){
+    const s=q[head++];
+    const c=(s/495)|0, b=s%495, nd=tab[s]+1;
+    for(let k=0;k<NM;k++){ const ns=cot[k][c]*495+cbt[k][b]; if(tab[ns]===255){ tab[ns]=nd; q[tail++]=ns; } }
+  }
+  DR_TAB[key]=tab; return tab;
+}
+// ---- exact distance to the nearest RZP state (DRM in the enabled class set) ----
+const BADC=(()=>{ const t=new Uint8Array(2187);
+  for(let i=0;i<2187;i++){ let x=i,sum=0,n=0;
+    for(let p=0;p<7;p++){ const v=x%3; x=(x-v)/3; sum+=v; if(v) n++; }
+    if((3-sum%3)%3) n++; t[i]=n; }
+  return t; })();
+const BADE=[0,1,2].map(d=>{ const t=new Uint8Array(495), inS=new Uint8Array(12);
+  for(const p of C.SLICE[d]) inS[p]=1;
+  for(let i=0;i<495;i++){ let k=0; const set=new Uint8Array(12);
+    for(const p of COMB_LIST[i]) set[p]=1;
+    for(const p of C.SLICE[d]) if(!set[p]) k++;
+    t[i]=2*k; }
+  return t; });
+const RZP_TAB={};
+function rzpTable(eoAxis, drAxis, clsSet, sig){
+  const key=eoAxis+'_'+drAxis+'_'+sig; if(RZP_TAB[key]) return RZP_TAB[key];
+  const mv=eoMoveSet(eoAxis), N=2187*495;
+  const tab=new Uint8Array(N).fill(255);
+  const bE=BADE[drAxis];
+  const q=new Int32Array(N); let head=0, tail=0;
+  for(let c=0;c<2187;c++){ const bc=BADC[c];
+    for(let b=0;b<495;b++){ if(clsSet.has(bc+'c'+bE[b]+'e')){ const s=c*495+b; tab[s]=0; q[tail++]=s; } } }
+  const co=CO_MOVE[drAxis];
+  const cot=mv.map(m=>co[m]), cbt=mv.map(m=>CB_MOVE[m]), NM=mv.length;
+  while(head<tail){ const s=q[head++]; const c=(s/495)|0, b=s%495, nd=tab[s]+1;
+    for(let k=0;k<NM;k++){ const ns=cot[k][c]*495+cbt[k][b]; if(tab[ns]===255){ tab[ns]=nd; q[tail++]=ns; } } }
+  RZP_TAB[key]=tab; return tab;
+}
+// ---- EO distance table ----
+const EO_TAB={};
+function eoTable(axis){
+  if(EO_TAB[axis]) return EO_TAB[axis];
+  const tab=new Uint8Array(2048).fill(255); tab[0]=0;
+  let fr=[0], d=0;
+  const mvs=C.MOVES;
+  // eo coordinate: bits of eo[axis][0..10]
+  const trans={};
+  for(const m of mvs){ const t=new Int16Array(2048); const src=C.EPERM[m], fl=C.EFLIP[m][axis];
+    for(let i=0;i<2048;i++){ const v=new Uint8Array(12); let par=0;
+      for(let p=0;p<11;p++){ v[p]=(i>>p)&1; par^=v[p]; } v[11]=par;
+      let r=0; for(let p=0;p<11;p++) r|=((v[src[p]]^fl[p])<<p);
+      t[i]=r; }
+    trans[m]=t; }
+  const tr=mvs.map(m=>trans[m]);
+  while(fr.length){ const nx=[]; for(const s of fr){ const nd=tab[s]+1;
+    for(let k=0;k<tr.length;k++){ const ns=tr[k][s]; if(tab[ns]===255){tab[ns]=nd; nx.push(ns);} } } fr=nx; d++; }
+  EO_TAB[axis]=tab; return tab;
+}
+function eoCoord(s,axis){ let r=0; for(let p=0;p<11;p++) r|=(s.eo[axis][p]<<p); return r; }
+
+// ================= HTR labels =================
+const RHO_C = [ null, [4,0,3,7,5,1,2,6], [3,2,6,7,0,1,5,4] ];   // RL->UD (z),  FB->UD (x)
+const RHO_E = [ null, [9,11,3,7,8,10,2,6,0,4,1,5], [1,5,10,11,0,4,8,9,2,3,6,7] ];
+function toDomino(s, d){
+  if(d===0) return {cp:Int8Array.from(s.cp), ep:Int8Array.from(s.ep)};
+  const rc=RHO_C[d], re=RHO_E[d];
+  const cp=new Int8Array(8), ep=new Int8Array(12);
+  for(let i=0;i<8;i++) cp[rc[i]]=rc[s.cp[i]];
+  for(let i=0;i<12;i++) ep[re[i]]=re[s.ep[i]];
+  return {cp,ep};
+}
+let QTAB=null;
+const SWAP = new Int8Array([4,7,3,0,2,1,5,6]);
+const SWAPi = (()=>{ const r=new Int8Array(8); for(let i=0;i<8;i++) r[SWAP[i]]=i; return r; })();
+function comp8(a,b){ const r=new Int8Array(8); for(let i=0;i<8;i++) r[i]=a[b[i]]; return r; }
+function htrSubset(cp){
+  if(!QTAB) QTAB=H.buildQT().QT;
+  let p=cp, q=QTAB[H.permIndex(cp)];
+  const n0=H.tetradN(cp);
+  if(n0>4){ const alt=comp8(SWAPi,cp); const qa=QTAB[H.permIndex(alt)]; if(qa<q){ q=qa; p=alt; } }
+  const n=H.tetradN(p), nb=Math.min(n,8-n);
+  const shape = nb===4 ? (H.distTriple(p)==='112'?'4b':'4a') : (nb===0?'0c':'2c');
+  return {name:shape+q, qt:q, nc:nb};
+}
+// edges out of HTR: U/D-layer positions holding an edge of the wrong slice-orbit
+const ORBIT=new Int8Array(12); for(const p of C.SLICE[1]) ORBIT[p]=1; for(const p of C.SLICE[2]) ORBIT[p]=2; // M=1 S=2 E=0
+function htrBadEdges(ep){
+  let n=0;
+  for(let p=0;p<12;p++){ if(ORBIT[p]===0) continue; if(ORBIT[ep[p]]!==ORBIT[p]) n++; }
+  return n;
+}
+
+// ================= finish solver (optimal in DR moves) =================
+const DM = ['U','U2',"U'",'D','D2',"D'",'R2','L2','F2','B2'];
+let FIN=null;
+function lehmer8(p,off){ let r=0; const f=[5040,720,120,24,6,2,1,1];
+  for(let i=0;i<8;i++){ let c=0; for(let j=i+1;j<8;j++) if(p[j+off]-off<p[i+off]-off) c++; r+=c*f[i]; } return r; }
+function lehmer4(p){ let r=0; const f=[6,2,1,1];
+  for(let i=0;i<4;i++){ let c=0; for(let j=i+1;j<4;j++) if(p[j]<p[i]) c++; r+=c*f[i]; } return r; }
+function buildFinish(){
+  if(FIN) return FIN;
+  // move tables
+  const cpMove={}, ueMove={}, seMove={};
+  for(const m of DM){
+    const st=C.applySeq(C.initState(),[m]);
+    cpMove[m]=Int8Array.from(st.cp); ueMove[m]=Int8Array.from(st.ep.slice(0,8));
+    seMove[m]=Int8Array.from([st.ep[8]-8,st.ep[9]-8,st.ep[10]-8,st.ep[11]-8]);
+  }
+  const CPT={}, UET={}, SET={};
+  for(const m of DM){ CPT[m]=new Int32Array(40320); UET[m]=new Int32Array(40320); SET[m]=new Int8Array(24); }
+  const r=new Int8Array(8), r2=new Int8Array(8);
+  for(let i=0;i<40320;i++){
+    const p=H.indexPerm(i);
+    for(const m of DM){ const cm=cpMove[m], um=ueMove[m];
+      for(let k=0;k<8;k++){ r[k]=p[cm[k]]; r2[k]=p[um[k]]; }
+      CPT[m][i]=H.permIndex(r); UET[m][i]=H.permIndex(r2); }
+  }
+  for(const m of DM){ for(let i=0;i<24;i++){ const p=idx4(i); const q=new Int8Array(4);
+    for(let k=0;k<4;k++) q[k]=p[seMove[m][k]]; SET[m][i]=rank4(q); } }
+  const bfs=(T)=>{
+    const tab=new Uint8Array(40320*24).fill(255); tab[0]=0;
+    const tt=DM.map(m=>T[m]), st=DM.map(m=>SET[m]), NM=DM.length;
+    const q=new Int32Array(40320*24); let head=0, tail=0; q[tail++]=0;
+    while(head<tail){ const s=q[head++]; const a=(s/24)|0, b=s%24, nd=tab[s]+1;
+      for(let k=0;k<NM;k++){ const ns=tt[k][a]*24+st[k][b]; if(tab[ns]===255){tab[ns]=nd; q[tail++]=ns;} } }
+    return tab; };
+  FIN={CPT,UET,SET,pc:bfs(CPT),pe:bfs(UET),
+       CP:DM.map(m=>CPT[m]), UE:DM.map(m=>UET[m]), SE:DM.map(m=>SET[m]),
+       FC:DM.map(m=>m.charCodeAt(0))};
+  return FIN;
+}
+function idx4(i){ const av=[0,1,2,3], p=new Int8Array(4), f=[6,2,1,1];
+  for(let k=0;k<4;k++){ const q=Math.floor(i/f[k]); i%=f[k]; p[k]=av[q]; av.splice(q,1); } return p; }
+function rank4(p){ let r=0; const f=[6,2,1,1]; for(let i=0;i<4;i++){ let c=0; for(let j=i+1;j<4;j++) if(p[j]<p[i]) c++; r+=c*f[i]; } return r; }
+
+function finishCoords(dom){
+  const F=buildFinish();
+  const cpi=H.permIndex(dom.cp);
+  const ue=new Int8Array(8); for(let i=0;i<8;i++) ue[i]=dom.ep[i];
+  const uei=H.permIndex(ue);
+  const se=new Int8Array(4); for(let i=0;i<4;i++) se[i]=dom.ep[8+i]-8;
+  const sei=rank4(se);
+  return {cpi,uei,sei, lb:Math.max(F.pc[cpi*24+sei], F.pe[uei*24+sei])};
+}
+// minDepth lets a caller that is raising the cap one step at a time skip the depths it
+// has already proven empty.
+function solveFinish(dom, limitSolutions=64, maxDepth=20, minDepth=0, qcap=Infinity){
+  const F=buildFinish(); buildFX();
+  const QC=qcap<99; if(QC){ buildQL(); buildQD(); }
+  const left=(q,lk)=>qcap-q+(lk>=0&&DUF[lk]===1&&DQ[lk]?2:0);
+  const cpi=H.permIndex(dom.cp);
+  const ue=new Int8Array(8); for(let i=0;i<8;i++) ue[i]=dom.ep[i];
+  const uei=H.permIndex(ue);
+  const se=new Int8Array(4); for(let i=0;i<4;i++) se[i]=dom.ep[8+i]-8;
+  const sei=rank4(se);
+  const pc=F.pc, pe=F.pe, CP=F.CP, UE=F.UE, SE=F.SE, FC=F.FC, NM=DM.length;
+  // forbidden (previous, current) face pairs: D->U, L->R, B->F
+  const BAD={}; BAD[68*128+85]=1; BAD[76*128+82]=1; BAD[66*128+70]=1;
+  const sols=[];
+  for(let depth=Math.max(finH(cpi,uei,sei),minDepth); depth<=maxDepth; depth++){
+    const path=new Array(depth);
+    const dfs=(a,b,c,rem,lf,dep,lk,q)=>{
+      if(sols.length>=limitSolutions) return;
+      if(rem===0){ if(a===0&&b===0&&c===0&&q<=qcap){ const o=new Array(dep);
+          for(let i=0;i<dep;i++) o[i]=DM[path[i]]; sols.push(o); } return; }
+      if(finH(a,b,c)>rem) return;
+      if(QC && qdH(a,b,c,left(q,lk))>rem) return;
+      for(let k=0;k<NM;k++){
+        const f=FC[k]; if(f===lf) continue;
+        if(BAD[lf*128+f]) continue;
+        path[dep]=k;
+        dfs(CP[k][a],UE[k][b],SE[k][c],rem-1,f,dep+1,k,QC?q+qtStep(lk,k):0);
+      }
+    };
+    dfs(cpi,uei,sei,depth,0,0,-1,0);
+    if(sols.length) return {len:depth, sols};
+  }
+  return {len:-1, sols:[]};
+}
+// Two more phase-2 bounds: the corner permutation with the set of slots holding the four
+// U-layer edges, and the U/D edge permutation with the set of slots holding the four
+// U-layer corners (40320 x 70 each).  With the two standard tables they make the optimal
+// finish search several times faster.
+let FX=null;
+function buildFX(){
+  if(FX) return FX;
+  const F=buildFinish(), NM=DM.length;
+  const masks=[], mid=new Int16Array(256).fill(-1);
+  for(let mk=0;mk<256;mk++){ let c=0; for(let k=0;k<8;k++) if(mk>>k&1) c++;
+    if(c===4){ mid[mk]=masks.length; masks.push(mk); } }
+  const MI=new Int8Array(40320);
+  for(let i=0;i<40320;i++){ const p=H.indexPerm(i); let r=0;
+    for(let k=0;k<8;k++) if(p[k]<4) r|=1<<k; MI[i]=mid[r]; }
+  // a set moves the same way whichever pieces fill it: move any representative
+  const rep=new Int32Array(70).fill(-1); for(let i=0;i<40320;i++) if(rep[MI[i]]<0) rep[MI[i]]=i;
+  const mvC=DM.map((m,k)=>{ const t=new Int8Array(70); for(let x=0;x<70;x++) t[x]=MI[F.CP[k][rep[x]]]; return t; });
+  const mvU=DM.map((m,k)=>{ const t=new Int8Array(70); for(let x=0;x<70;x++) t[x]=MI[F.UE[k][rep[x]]]; return t; });
+  const bfs=(P,M)=>{ const N=40320*70, tab=new Uint8Array(N).fill(255), q=new Int32Array(N);
+    let h=0, t=0; const s0=MI[0]; q[t++]=s0; tab[s0]=0;
+    while(h<t){ const s=q[h++], a=(s/70)|0, b=s%70, nd=tab[s]+1;
+      for(let k=0;k<NM;k++){ const ns=P[k][a]*70+M[k][b]; if(tab[ns]===255){ tab[ns]=nd; q[t++]=ns; } } }
+    return tab; };
+  FX={ MI, pcm:bfs(F.CP,mvU), pem:bfs(F.UE,mvC) };
+  return FX;
+}
+// the phase-2 bound from coordinates (corner perm a, U/D edge perm b, slice perm c)
+function finH(a,b,c){
+  const F=FIN, X=FX;
+  let h=F.pc[a*24+c]; const y=F.pe[b*24+c]; if(y>h) h=y;
+  const z=X.pcm[a*70+X.MI[b]]; if(z>h) h=z; const w=X.pem[b*70+X.MI[a]]; if(w>h) h=w;
+  return h;
+}
+// ---- quarter turns on the finish (the counting of the FR subsets research) ----
+// U U' D D' count 1; U2 D2, the side half turns and a U D' / U' D pair count 0.
+// The lower bound (下限qt) of a DR state: 0c0 -> 0 with 0e, else 2; 4a1 -> 1 with 4e,
+// else 3; any other subset -> the qt of its corner subset (4b2 2, 2c3 3, ...).  Every
+// state has a finish with exactly that many.
+const DQ = DM.map(m => (m[0]==='U'||m[0]==='D') && !m.endsWith('2') ? 1 : 0);
+const DSG = DM.map(m => !DQ[DM.indexOf(m)] ? 0 : (m.endsWith("'") ? -1 : 1));
+const DUF = DM.map(m => m[0]==='U' ? 1 : m[0]==='D' ? 2 : 0);
+// qt added by move k after move j (j < 0: none): a U D' type pair takes back the 1
+function qtStep(j, k){
+  if(!DQ[k]) return 0;
+  return j >= 0 && DQ[j] && DUF[j] !== DUF[k] && DSG[j] === -DSG[k] ? -1 : 1;
+}
+// qt of a written move sequence (any moves; only U/D quarter turns count)
+function qtOf(seq){
+  let q = 0, pv = '';
+  for(const m of seq){
+    const f = m[0], amt = C.MOVE_AMT[m];
+    if((f === 'U' || f === 'D') && amt !== 2){
+      const pf = pv[0], pa = pv ? C.MOVE_AMT[pv] : 2;
+      q += (pf && pf !== f && (pf === 'U' || pf === 'D') && pa !== 2 && pa !== amt) ? -1 : 1;
+    }
+    pv = m;
+  }
+  return q;
+}
+// per corner-permutation and U/D-edge-permutation tables for the bound
+let QL = null;
+function buildQL(){
+  if(QL) return QL;
+  const CQ = new Int8Array(40320), CK = new Int8Array(40320), CT = new Int8Array(40320), EB = new Int8Array(40320);
+  for(let i = 0; i < 40320; i++){
+    const p = H.indexPerm(i), sb = htrSubset(p);
+    CQ[i] = sb.qt; CK[i] = sb.name === '0c0' ? 1 : sb.name === '4a1' ? 2 : 0; CT[i] = H.tetradN(p);
+    let e = 0; for(let k = 0; k < 8; k++) if(ORBIT[p[k]] !== ORBIT[k]) e++;
+    EB[i] = e;
+  }
+  return (QL = { CQ, CK, CT, EB });
+}
+// the lower bound from coordinates: corner perm a, U/D edge perm b
+function qtLBc(a, b){
+  const L = QL; let e = L.EB[b]; const raw = L.CT[a];
+  if(raw === 6 || raw === 8 || (raw === 4 && e >= 6)) e = 8 - e;
+  return L.CK[a] === 1 ? (e === 0 ? 0 : 2) : L.CK[a] === 2 ? (e === 4 ? 1 : 3) : L.CQ[a];
+}
+function qtLB(dom){ buildQL(); const ue = new Int8Array(8); for(let i = 0; i < 8; i++) ue[i] = dom.ep[i];
+  return qtLBc(H.permIndex(dom.cp), H.permIndex(ue)); }
+// the setting a state falls under: its corner subset; 0c0 and 4a1, whose bound depends on
+// the bad edges (notation-folded), split in two: '0c0,0e' / '0c0,2-8e', '4a1,4e' / '4a1,0-2e'
+function qtKey(dom){
+  const name = htrSubset(dom.cp).name;
+  if(name !== '0c0' && name !== '4a1') return name;
+  buildQL(); const ue = new Int8Array(8); for(let i = 0; i < 8; i++) ue[i] = dom.ep[i];
+  let e = QL.EB[H.permIndex(ue)]; const raw = QL.CT[H.permIndex(dom.cp)];
+  if(raw === 6 || raw === 8 || (raw === 4 && e >= 6)) e = 8 - e;
+  return name === '0c0' ? (e === 0 ? '0c0,0e' : '0c0,2-8e') : (e === 4 ? '4a1,4e' : '4a1,0-2e');
+}
+// Bounds that know the quarter turns left: for k = 0..QK, the fewest moves that solve the
+// corners and the slice (QD[k].c, by corner perm x slice perm), or the U/D edges and the
+// slice (QD[k].e), with at most k qt.  A U D' / U' D pair is one 2-move step of 0 qt.
+// d_k(x) = min( d_k(m x) + |m| over the 0-qt steps, d_{k-1}(m x) + 1 over the quarter
+// turns ), filled layer by layer with a bucket queue.  About 20 MB, built when first used.
+const QK = 9;
+let QD = null;
+function buildQD(){
+  if(QD) return QD;
+  const F = buildFinish(), N = 40320 * 24;
+  const zero = [1, 4, 6, 7, 8, 9], quarter = [0, 2, 3, 5];
+  // the 0-qt steps as (move, move) pairs (-1: single move); weights 1 or 2
+  const ZA = [1, 4, 6, 7, 8, 9, 0, 2], ZB = [-1, -1, -1, -1, -1, -1, 5, 3];
+  const layer = (T) => {
+    const SE = F.SE, out = [];
+    const A0 = ZA.map(k => T[k]), B0 = ZB.map(k => k < 0 ? null : T[k]);
+    const SA = ZA.map(k => SE[k]), SB = ZB.map(k => k < 0 ? null : SE[k]);
+    const QA = quarter.map(k => T[k]), QS = quarter.map(k => SE[k]);
+    const ord = new Int32Array(N), ring = [new Int32Array(N), new Int32Array(N), new Int32Array(N)];
+    let prev = null;
+    for(let q = 0; q <= QK; q++){
+      const d = new Uint8Array(N);
+      if(!prev){ d.fill(255); d[0] = 0; }
+      else {
+        d.set(prev);
+        for(let a = 0, x = 0; a < 40320; a++) for(let c = 0; c < 24; c++, x++){
+          const v = prev[x]; if(v === 255) continue;
+          for(let m = 0; m < 4; m++){ const y = QA[m][a] * 24 + QS[m][c]; if(v + 1 < d[y]) d[y] = v + 1; }
+        }
+      }
+      // the starting values, sorted by counting
+      const cnt = new Int32Array(257);
+      for(let x = 0; x < N; x++) cnt[d[x] + 1]++;
+      for(let v = 1; v < 257; v++) cnt[v] += cnt[v - 1];
+      const st = cnt.slice();
+      for(let x = 0; x < N; x++) if(d[x] !== 255) ord[st[d[x]]++] = x;
+      const len = [0, 0, 0];
+      const relax = (x, v) => {
+        const a = (x / 24) | 0, c = x - a * 24;
+        for(let m = 0; m < 8; m++){
+          let y, w;
+          if(B0[m]){ const a1 = A0[m][a], c1 = SA[m][c]; y = B0[m][a1] * 24 + SB[m][c1]; w = 2; }
+          else { y = A0[m][a] * 24 + SA[m][c]; w = 1; }
+          const nv = v + w;
+          if(nv < d[y]){ d[y] = nv; const r = nv % 3; ring[r][len[r]++] = y; }
+        }
+      };
+      for(let v = 0; v < 255; v++){
+        const r = v % 3;
+        const s0 = cnt[v], s1 = cnt[v + 1];
+        if(s0 === s1 && !len[r] && !len[(v + 1) % 3] && !len[(v + 2) % 3] && s0 >= cnt[255]) break;
+        for(let i = s0; i < s1; i++){ const x = ord[i]; if(d[x] === v) relax(x, v); }
+        const R = ring[r];
+        for(let i = 0; i < len[r]; i++){ const x = R[i]; if(d[x] === v) relax(x, v); }
+        len[r] = 0;
+      }
+      out.push(d); prev = d;
+    }
+    return out;
+  };
+  QD = { c: layer(F.CP), e: layer(F.UE) };
+  return QD;
+}
+// the bound with r qt left (past QK these tables give none)
+function qdH(a, b, c, r){
+  if(r > QK) return 0;
+  if(r < 0) return 99;
+  const x = QD.c[r][a * 24 + c], y = QD.e[r][b * 24 + c];
+  return x > y ? x : y;
+}
+// the qt cap a setting gives a state: qt maps a key (see qtKey) to 'min' (the bound only),
+// 'p2' (bound + 2) or 'any'
+function qtCap(dom, qt){
+  if(!qt) return Infinity;
+  const m = qt[qtKey(dom)];
+  if(m !== 'min' && m !== 'p2') return Infinity;
+  return qtLB(dom) + (m === 'p2' ? 2 : 0);
+}
+const FD_UE=new Int8Array(8), FD_SE=new Int8Array(4);
+function fdCoords(z){
+  for(let i=0;i<8;i++) FD_UE[i]=z.ep[i]; for(let i=0;i<4;i++) FD_SE[i]=z.ep[8+i]-8;
+  return [H.permIndex(z.cp), H.permIndex(FD_UE), rank4(FD_SE)];
+}
+// the phase-2 bound of a domino-frame state
+function finishLB(dom){ buildFinish(); buildFX(); const [a,b,c]=fdCoords(dom); return finH(a,b,c); }
+// can a domino-frame state {cp, ep} still be finished in r moves, by the bound?
+function finWithin(z, r){ const [a,b,c]=fdCoords(z); return finH(a,b,c)<=r; }
+// optimal finish length in DR moves
+// qcap: the most quarter turns the finish may use (see qtOf)
+function finishLen(dom, maxDepth=20, qcap=Infinity){
+  const F=buildFinish(); buildFX();
+  const QC=qcap<99; if(QC){ buildQL(); buildQD(); }
+  const [a0,b0,c0]=fdCoords(dom);
+  const CP=F.CP, UE=F.UE, SE=F.SE, FC=F.FC, NM=DM.length;
+  const BAD={}; BAD[68*128+85]=1; BAD[76*128+82]=1; BAD[66*128+70]=1;
+  // after a U-face quarter turn a D-face one can pair with it and take back 2 from the rest
+  const left=(q,lk)=>qcap-q+(lk>=0&&DUF[lk]===1&&DQ[lk]?2:0);
+  const d0=Math.max(finH(a0,b0,c0), QC?qdH(a0,b0,c0,qcap):0);
+  for(let depth=d0; depth<=maxDepth; depth++){
+    const dfs=(a,b,c,rem,lf,lk,q)=>{
+      if(rem===0) return a===0&&b===0&&c===0&&q<=qcap;
+      if(finH(a,b,c)>rem) return false;
+      if(QC && qdH(a,b,c,left(q,lk))>rem) return false;
+      for(let k=0;k<NM;k++){
+        const f=FC[k]; if(f===lf || BAD[lf*128+f]) continue;
+        if(dfs(CP[k][a],UE[k][b],SE[k][c],rem-1,f,k,QC?q+qtStep(lk,k):0)) return true;
+      }
+      return false;
+    };
+    if(dfs(a0,b0,c0,depth,0,-1,0)) return depth;
+  }
+  return -1;
+}
+// ========== optimal finish written through HTR (NISS allowed for the HTR step) ==========
+// HTR = corners in the half-turn group (96 permutations) and every U/D-layer edge in its
+// own slice orbit (M or S).  For a legal DR state that is exactly membership of the
+// half-turn group, since the edge parity then follows the corners.
+// Reaching HTR with normal-side moves only depends on the right coset of the state:
+// the corner class (40320 / 96 = 420) and which four U/D-layer positions hold M edges (70),
+// 29,400 cosets, distances by BFS.  Inverse-side moves change the coset in a way the
+// coset alone does not determine, so they are enumerated outright (they are few).
+// The finish after HTR uses half turns only, from an exact BFS of the half-turn group.
+let HTRT=null;
+const HMV=['U2','D2','R2','L2','F2','B2'];
+function buildHTR(){
+  if(HTRT) return HTRT;
+  const F=buildFinish();
+  const mst={}; for(const m of C.MOVES) mst[m]=C.applySeq(C.initState(),[m]);
+  // the 96 corner permutations of the half-turn group
+  const in96=new Int16Array(40320).fill(-1), list96=[0]; in96[0]=0;
+  for(let h=0; h<list96.length; h++) for(const m of HMV){
+    const n=F.CPT[m][list96[h]]; if(in96[n]<0){ in96[n]=list96.length; list96.push(n); } }
+  // corner classes: orbits of a half-turn premove (h then Z: cp[p] = h[cp[p]]), found by
+  // flooding with the six half-turn generators
+  const gen=HMV.map(m=>mst[m].cp);
+  const left=gen.map(g=>{ const t=new Int32Array(40320), q=new Int8Array(8);
+    for(let i=0;i<40320;i++){ const pp=H.indexPerm(i); for(let k=0;k<8;k++) q[k]=g[pp[k]]; t[i]=H.permIndex(q); }
+    return t; });
+  const cls=new Int16Array(40320).fill(-1), rep=[];
+  for(let i=0;i<40320;i++){ if(cls[i]>=0) continue;
+    const id=rep.length; rep.push(i); cls[i]=id; const st=[i];
+    while(st.length){ const x=st.pop(); for(const t of left){ const y=t[x]; if(cls[y]<0){ cls[y]=id; st.push(y); } } } }
+  const NC=rep.length;
+  const clsMove=DM.map(m=>{ const t=new Int16Array(NC); for(let c=0;c<NC;c++) t[c]=cls[F.CPT[m][rep[c]]]; return t; });
+  // edge cosets: which of the U/D-layer positions 0..7 hold an M-orbit edge
+  const maskId=new Int16Array(256).fill(-1), masks=[];
+  for(let mk=0; mk<256; mk++){ let b=0; for(let k=0;k<8;k++) if(mk>>k&1) b++;
+    if(b===4){ maskId[mk]=masks.length; masks.push(mk); } }
+  const maskMove=DM.map(m=>{ const e=mst[m].ep, t=new Int16Array(masks.length);
+    masks.forEach((mk,i)=>{ let r=0; for(let k=0;k<8;k++) if(mk>>e[k]&1) r|=1<<k; t[i]=maskId[r]; }); return t; });
+  const maskOf=ep=>{ let r=0; for(let k=0;k<8;k++) if(ORBIT[ep[k]]===1) r|=1<<k; return maskId[r]; };
+  const NE=masks.length, cd=new Uint8Array(NC*NE).fill(255);
+  { const c0=cls[0], e0=maskOf(C.initState().ep); let fr=[c0*NE+e0]; cd[fr[0]]=0;
+    for(let d=0; fr.length; d++){ const nx=[];
+      for(const x of fr){ const c=(x/NE)|0, e=x%NE;
+        for(let k=0;k<DM.length;k++){ const y=clsMove[k][c]*NE+maskMove[k][e];
+          if(cd[y]===255){ cd[y]=d+1; nx.push(y); } } }
+      fr=nx; } }
+  // exact half-turn distances over (corner in the 96) x (M, S, E edge permutations)
+  const MPOS=[], SPOS=[]; for(let k=0;k<8;k++) (ORBIT[k]===1?MPOS:SPOS).push(k);
+  const sub4=(pos,e)=>{ // how a half turn permutes the four slots of one orbit
+    const t=new Int8Array(24);
+    for(let i=0;i<24;i++){ const pp=idx4(i), q=new Int8Array(4);
+      for(let k=0;k<4;k++) q[k]=pp[pos.indexOf(e[pos[k]])]; t[i]=rank4(q); }
+    return t; };
+  const EPOS=[8,9,10,11];
+  const HC=HMV.map(m=>{ const t=new Int16Array(96); for(let c=0;c<96;c++) t[c]=in96[F.CPT[m][list96[c]]]; return t; });
+  const HMt=HMV.map(m=>sub4(MPOS,mst[m].ep)), HSt=HMV.map(m=>sub4(SPOS,mst[m].ep)),
+        HEt=HMV.map(m=>sub4(EPOS,mst[m].ep));
+  const hd=new Uint8Array(96*13824).fill(255);
+  { let fr=new Int32Array([0]); hd[0]=0;
+    for(let d=0; fr.length; d++){ const nx=[];
+      for(const x of fr){ const c=(x/13824)|0, r=x%13824, mi=(r/576)|0, si=((r/24)|0)%24, ei=r%24;
+        for(let k=0;k<6;k++){ const y=HC[k][c]*13824+HMt[k][mi]*576+HSt[k][si]*24+HEt[k][ei];
+          if(hd[y]===255){ hd[y]=d+1; nx.push(y); } } }
+      fr=nx; } }
+  const hIdx=(cp,ep)=>{
+    const c=in96[H.permIndex(cp)]; if(c<0) return -1;
+    const pm=new Int8Array(4), ps=new Int8Array(4), pe=new Int8Array(4);
+    for(let k=0;k<4;k++){ const a=MPOS.indexOf(ep[MPOS[k]]), b=SPOS.indexOf(ep[SPOS[k]]);
+      if(a<0||b<0) return -1; pm[k]=a; ps[k]=b; pe[k]=ep[8+k]-8; }
+    return c*13824+rank4(pm)*576+rank4(ps)*24+rank4(pe);
+  };
+  HTRT={F,mst,cls,maskOf,NE,cd,hIdx,hd};
+  return HTRT;
+}
+// domino-frame products: Z then m, and the inverse of a state
+function rmul(z,m){ const cp=new Int8Array(8), ep=new Int8Array(12);
+  for(let p=0;p<8;p++) cp[p]=z.cp[m.cp[p]]; for(let p=0;p<12;p++) ep[p]=z.ep[m.ep[p]]; return {cp,ep}; }
+function dinv(z){ const cp=new Int8Array(8), ep=new Int8Array(12);
+  for(let p=0;p<8;p++) cp[z.cp[p]]=p; for(let p=0;p<12;p++) ep[z.ep[p]]=p; return {cp,ep}; }
+// An optimal finish, written as an HTR step (both sides) and half turns, with the
+// shortest HTR among the optimal finishes.
+// With normal moves a and inverse moves b the HTR state is Y = inv(b).Z.a, and
+//   inv(b).W in H  <=>  inv(W).b in H,
+// so once a is fixed, b is looked for from inv(Z.a) with the coset table as its bound.
+// The same holds with the sides swapped, so the short side is enumerated (up to 4 moves)
+// from both ends.
+// Returns { nm, im, fin, htr } in the domino frame: nm normal-side HTR moves, im
+// inverse-side HTR moves (as written in parentheses), fin the half-turn finish.
+function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
+  // The total comes first: the finish is always an optimal DR finish (its length F from
+  // the phase-2 solver).  Among the routes of that length, the HTR step (NISS allowed) is
+  // the shortest, then a one-sided HTR beats a two-sided one.  A route a (normal), b
+  // (inverse), fin (half turns) is written a fin inv(b), so k + hd(Y) >= F with k = |a|+|b|,
+  // and the optimal finish cut at its last quarter turn reaches k + hd = F: some k <= F
+  // always works.  Every move on the way has to stay on an optimal finish, so the phase-2
+  // bound prunes both sides.
+  const T=buildHTR(); buildFX();
+  const QC=qcap<99; if(QC) buildQL();
+  const FL=fl!=null&&fl>=0?fl:finishLen(dom, 20, qcap);
+  if(FL<0) return null;
+  const Fn=FIN, CP=Fn.CP, UE=Fn.UE, SE=Fn.SE;
+  if(!T.mue){ const t=new Int16Array(40320), e=new Int8Array(12);
+    for(let i=0;i<40320;i++){ const pp=H.indexPerm(i); for(let k=0;k<8;k++) e[k]=pp[k]; t[i]=T.maskOf(e); }
+    T.mue=t; }
+  const face=m=>m[0], opp={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'};
+  const okNext=(lf,f)=> !lf || (lf!==f && !(opp[lf]===f && 'DLB'.includes(lf)));
+  const MUE=T.mue, CLS=T.cls, NE=T.NE, CD=T.cd;
+  // faces as numbers (U R F D L B = 0..5, none = 6) and the allowed (last, next) pairs
+  if(!T.okT){ const FI={U:0,R:1,F:2,D:3,L:4,B:5}, fc='URFDLB';
+    T.dmf=DM.map(m=>FI[m[0]]);
+    T.okT=new Uint8Array(49);
+    for(let l=0;l<7;l++) for(let g=0;g<6;g++) T.okT[l*7+g]=okNext(l===6?'':fc[l],fc[g])?1:0; }
+  const DMF=T.dmf, OKT=T.okT, NDM=DM.length;
+  const coset=z=>T.cls[H.permIndex(z.cp)]*T.NE+T.maskOf(z.ep);
+  const hdOf=z=>{ const i=T.hIdx(z.cp,z.ep); return i<0?255:T.hd[i]; };
+  const z0={cp:dom.cp, ep:dom.ep}, zi=dinv(z0);
+  const best0=Math.min(T.cd[coset(z0)], T.cd[coset(zi)]);
+  const along=(z,path)=>{ for(const m of path) z=rmul(z,T.mst[m]); return z; };
+  let pick=null, seen=0;
+  // everything below runs on coordinates: corner perm a, U/D edge perm b, slice perm c;
+  // a move is a table lookup, and the HTR coset is cls[a] with the M-edge set of b
+  for(let k=best0; k<=FL && !pick; k++){
+    const hNeed=FL-k; seen=0;
+    for(const swap of [false,true]){
+      const s=swap?zi:z0, [sa,sb,sc]=fdCoords(s);
+      // p: the enumerated side (normal when swap=false), w = s.p
+      // qa / qb: quarter turns used on the two sides so far, with the last move index
+      const recP=(a,b,c,p,lf,qa,la)=>{
+        if(seen>cap*40) return;
+        const need=k-p.length;
+        const v0=dinv(along(s,p)), [va,vb,vc]=fdCoords(v0);
+        if(CD[CLS[va]*NE+MUE[vb]]<=need){
+          // q: the other side, from v = inv(w), exactly `need` moves to the HTR coset
+          const recQ=(a2,b2,c2,q,lf2,qb,lb2)=>{
+            if(seen>cap*40) return;
+            const rem=need-q.length;
+            if(QC && qa+qb-(la>=0&&DQ[la]?1:0)-(lb2>=0&&DQ[lb2]?1:0)>qcap) return;
+            if(rem===0){ seen++;
+              if(qa+qb>qcap) return;
+              // swap=false: v = inv(Y);  swap=true: v = Y
+              const v=along(v0,q), y=swap?v:dinv(v), h=hdOf(y); if(h!==hNeed) return;
+              const A=swap?q.slice():p.slice(), B=swap?p.slice():q.slice();
+              const sc=(A.length&&B.length?1:0);
+              if(!pick||sc<pick.sc) pick={sc,h,y,a:A,b:B}; return; }
+            const left=FL-p.length-q.length-1;
+            for(let i=0;i<NDM;i++){ const f=DMF[i]; if(!OKT[lf2*7+f]) continue;
+              const na=CP[i][a2], nb=UE[i][b2];
+              if(CD[CLS[na]*NE+MUE[nb]]>rem-1) continue;
+              const nc=SE[i][c2];
+              if(finH(na,nb,nc)>left) continue;
+              q.push(DM[i]); recQ(na,nb,nc,q,f,QC?qb+qtStep(lb2,i):0,i); q.pop();
+              if(pick&&pick.sc===0) return; }
+          };
+          recQ(va,vb,vc,[],6,0,-1);
+          if(pick&&pick.sc===0) return;
+        }
+        if(p.length>=Math.min(maxA,k)) return;
+        const left=FL-p.length-1;
+        for(let i=0;i<NDM;i++){ const f=DMF[i]; if(!OKT[lf*7+f]) continue;
+          const na=CP[i][a], nb=UE[i][b], nc=SE[i][c];
+          if(finH(na,nb,nc)>left) continue;
+          p.push(DM[i]); recP(na,nb,nc,p,f,QC?qa+qtStep(la,i):0,i); p.pop();
+          if(pick&&pick.sc===0) return; }
+      };
+      recP(sa,sb,sc,[],6,0,-1);
+      if(pick&&pick.sc===0) break;
+    }
+  }
+  if(!pick){
+    // fallback (should not happen): the optimal finish as it is, read one-sided
+    const opt=solveFinish(dom,1,20,0,qcap);
+    return opt.len<0 ? null : { nm:opt.sols[0], im:[], fin:[], htr:opt.len };
+  }
+  // half-turn finish by descent; avoid opening on the face the HTR step ended on
+  const fin=[]; let y=pick.y, lf=pick.a.length?face(pick.a[pick.a.length-1]):'';
+  for(let d=pick.h; d>0; d--){
+    let c1=-1, c2=-1;
+    for(let i=0;i<HMV.length;i++){ const y2=rmul(y,T.mst[HMV[i]]); if(hdOf(y2)!==d-1) continue;
+      if(c2<0) c2=i; if(okNext(lf,face(HMV[i])) && c1<0) c1=i; }
+    const i=c1>=0?c1:c2; fin.push(HMV[i]); y=rmul(y,T.mst[HMV[i]]); lf=face(HMV[i]);
+  }
+  return { nm:pick.a, im:pick.b, fin, htr:pick.a.length+pick.b.length };
+}
+function fromDomino(mvs, d){
+  if(d===0) return mvs;
+  const map = d===1 ? {U:'R',R:'D',D:'L',L:'U',F:'F',B:'B'} : {U:'B',B:'D',D:'F',F:'U',R:'R',L:'L'};
+  // moves are expressed in the rotated frame; invert the rotation for display
+  const inv={}; for(const k in map) inv[map[k]]=k;
+  return mvs.map(m=>inv[m[0]]+m.slice(1));
+}
+
+return {compose,invert,rightMul,leftMulInv,combCoord,coCoord,eoMoveSet,drTable,eoTable,eoCoord,rzpTable,coMoveTable,cbMoveTable,toDomino,htrSubset,htrBadEdges,buildFinish,solveFinish,fromDomino,finishCoords,htrFinish,finishLen,finishLB,qtOf,qtLB,qtCap};
+})();
+
+const SL = (()=>{
+// Real slice moves, derived from the facelet model (centers included).
+
+const EF = [[7,19],[1,46],[3,37],[5,10],[28,25],[34,52],[30,43],[32,16],
+            [21,41],[23,12],[50,39],[48,14]];
+const CFACE=f=>Math.floor(f/9);
+const CAXIS=f=>[0,1,2,0,1,2][CFACE(f)];
+const CENTERS=[4,13,22,31,40,49];              // U R F D L B
+
+// facelet cycles of the nine slice moves (E turns like D, M like L, S like F)
+const SF = {
+  E : [[23,14,50,41],[22,13,49,40],[21,12,48,39]],
+  M : [[19,28,52,1],[22,31,49,4],[25,34,46,7]],
+  S : [[3,10,32,43],[4,13,31,40],[5,16,30,37]],
+};
+function inv(cy){ return cy.map(c=>[c[0],c[3],c[2],c[1]]); }
+function dbl(cy){ const o=[]; for(const c of cy){ o.push([c[0],c[2]]); o.push([c[1],c[3]]); } return o; }
+const SLICE_FACELETS = {
+  "E":SF.E, "E'":inv(SF.E), "E2":dbl(SF.E),
+  "M":SF.M, "M'":inv(SF.M), "M2":dbl(SF.M),
+  "S":SF.S, "S'":inv(SF.S), "S2":dbl(SF.S),
+};
+const SLICE_NAMES = Object.keys(SLICE_FACELETS);
+
+function applyFacelets(st, cyc){
+  const r=st.slice();
+  for(const cy of cyc){
+    if(cy.length===4){ const [a,b,c,d]=cy; r[b]=st[a]; r[c]=st[b]; r[d]=st[c]; r[a]=st[d]; }
+    else { const [a,b]=cy; r[b]=st[a]; r[a]=st[b]; }
+  }
+  return r;
+}
+// --- edge orientation convention, resolved against the existing move tables ---
+// for axis A the reference facelet of a slot is the one on the partner axis P,
+// or the one on A itself when the slot has no P facelet
+function edgeTables(A, P){
+  const solved=[]; for(let i=0;i<54;i++) solved.push(i);
+  const slotRef=EF.map(pr=> CAXIS(pr[0])===P?0:(CAXIS(pr[1])===P?1:(CAXIS(pr[0])===A?0:1)));
+  const read=(st)=>{                      // -> {ep, eo}
+    const ep=new Int8Array(12), eo=new Uint8Array(12);
+    for(let p=0;p<12;p++){
+      const cols=[CFACE(st[EF[p][0]]), CFACE(st[EF[p][1]])];
+      let piece=-1;
+      for(let q=0;q<12;q++){ const h=[CFACE(EF[q][0]),CFACE(EF[q][1])];
+        if((h[0]===cols[0]&&h[1]===cols[1])||(h[0]===cols[1]&&h[1]===cols[0])) piece=q; }
+      ep[p]=piece;
+      const hRef=slotRef[piece];                       // home index of the piece's ref sticker
+      const homeCol=CFACE(EF[piece][hRef]);
+      eo[p] = (cols[slotRef[p]]===homeCol)?0:1;
+    }
+    return {ep,eo};
+  };
+  return {read, slotRef};
+}
+// facelet cycles of the 18 face moves come from cube.mjs
+function faceCycles(mv){ return C.SM[mv]; }
+function resolveConvention(){
+  const solved=[]; for(let i=0;i<54;i++) solved.push(i);
+  const pick={};
+  for(let A=0;A<3;A++){
+    for(const P of [0,1,2]){
+      if(P===A) continue;
+      const {read}=edgeTables(A,P);
+      let ok=true;
+      for(const mv of C.MOVES){
+        const st=applyFacelets(solved, C.SM[mv]);
+        const got=read(st);
+        // expected from the existing move tables
+        const exp=C.applySeq(C.initState(),[mv]);
+        for(let p=0;p<12;p++){ if(got.ep[p]!==exp.ep[p] || got.eo[p]!==exp.eo[A][p]) ok=false; }
+      }
+      if(ok) pick[A]=P;
+    }
+  }
+  return pick;
+}
+{ applyFacelets, edgeTables, CAXIS, CFACE, EF };
+
+// ---------- slice move tables (verified convention) ----------
+const PARTNER = resolveConvention();          // {0:2, 1:2, 2:1}
+const READ = [0,1,2].map(A=>edgeTables(A, PARTNER[A]).read);
+const SLICE_TAB = (()=>{
+  const solved=[]; for(let i=0;i<54;i++) solved.push(i);
+  const tab={};
+  for(const nm of SLICE_NAMES){
+    const st=applyFacelets(solved, SLICE_FACELETS[nm]);
+    const r0=READ[0](st), r1=READ[1](st), r2=READ[2](st);
+    const ct=new Int8Array(6);
+    for(let i=0;i<6;i++) ct[i]=CENTERS.indexOf(st[CENTERS[i]]);
+    tab[nm]={ ep:r0.ep, flip:[r0.eo,r1.eo,r2.eo], ct };
+  }
+  return tab;
+})();
+function applySlice(s, nm){
+  const t=SLICE_TAB[nm];
+  const ep=new Int8Array(12), eo=[new Uint8Array(12),new Uint8Array(12),new Uint8Array(12)];
+  for(let p=0;p<12;p++){ const q=t.ep[p]; ep[p]=s.ep[q];
+    for(let a=0;a<3;a++) eo[a][p]=s.eo[a][q]^t.flip[a][p]; }
+  const ct=new Int8Array(6); const src=s.ct||Int8Array.from([0,1,2,3,4,5]);
+  for(let i=0;i<6;i++) ct[i]=src[t.ct[i]];
+  return {ep, eo, cp:s.cp, co:s.co, ct};
+}
+const centersSolved = s => { const c=s.ct; if(!c) return true;
+  for(let i=0;i<6;i++) if(c[i]!==i) return false; return true; };
+
+return {SLICE_NAMES,SLICE_TAB,SLICE_FACELETS,applySlice,centersSolved,applyFacelets,edgeTables,CAXIS,CFACE,EF,PARTNER,CENTERS};
+})();
+
+const F = (()=>{
+// Virtual frames: the 24 cube rotations, with their slice distance.
+
+const FACES=['U','R','F','D','L','B'];
+const AX=f=>[0,1,2,0,1,2][FACES.indexOf(f)];
+// --- facelet permutation of a rotation, built from face moves + slice moves ---
+const SOLVED=(()=>{const a=[];for(let i=0;i<54;i++)a.push(i);return a;})();
+function seqFacelets(list){ let st=SOLVED;
+  for(const m of list) st=SL.applyFacelets(st, C.SM[m]||SL.SLICE_FACELETS[m]);
+  return st; }
+const ROT_BASE={ x:["R","M'","L'"], y:["U","E'","D'"], z:["F","S","B'"] };
+
+// --- state <-> facelets ---
+const EF=SL.EF, CF=[[8,9,20],[6,18,38],[0,36,47],[2,45,11],[29,26,15],[27,44,24],[33,53,42],[35,17,51]];
+const FF=f=>Math.floor(f/9);
+const eRef=(()=>{ const P=SL.PARTNER[0];        // convention of axis 0
+  return EF.map(pr=> SL.CAXIS(pr[0])===P?0:(SL.CAXIS(pr[1])===P?1:(SL.CAXIS(pr[0])===0?0:1))); })();
+function toFacelets(s){
+  const fl=new Array(54).fill(-1);
+  for(let p=0;p<12;p++){ const q=s.ep[p], o=s.eo[0][p];
+    const from=[EF[q][eRef[q]], EF[q][1-eRef[q]]];
+    const to  =[EF[p][eRef[p]], EF[p][1-eRef[p]]];
+    if(o){ to.reverse(); }
+    fl[to[0]]=from[0]; fl[to[1]]=from[1];
+  }
+  for(let p=0;p<8;p++){ const q=s.cp[p], r=s.co[p];
+    for(let j=0;j<3;j++) fl[CF[p][(j+r)%3]] = CF[q][j];
+  }
+  for(const c of SL.CENTERS) fl[c]=c;
+  if(s.ct) for(let i=0;i<6;i++) fl[SL.CENTERS[i]] = SL.CENTERS[s.ct[i]];
+  return fl;
+}
+const READE=[0,1,2].map(a=>SL.edgeTables(a, SL.PARTNER[a]).read);
+function fromFacelets(fl){
+  const r0=READE[0](fl), r1=READE[1](fl), r2=READE[2](fl);
+  const cp=new Int8Array(8), co=new Uint8Array(8);
+  const homeSet=CF.map(t=>t.map(FF).slice().sort((a,b)=>a-b).join(','));
+  for(let p=0;p<8;p++){
+    const cols=CF[p].map(f=>FF(fl[f]));
+    const piece=homeSet.indexOf(cols.slice().sort((a,b)=>a-b).join(','));
+    cp[p]=piece;
+    const home=CF[piece].map(FF);
+    co[p]=(0-home.indexOf(cols[0])+3)%3;
+  }
+  const ct=new Int8Array(6);
+  for(let i=0;i<6;i++) ct[i]=SL.CENTERS.indexOf(fl[SL.CENTERS[i]]);
+  return {ep:r0.ep, eo:[r0.eo,r1.eo,r2.eo], cp, co, ct};
+}
+// --- the 24 rotations ---
+const ROTS=(()=>{
+  const seen=new Map(), out=[];
+  const key=fl=>SL.CENTERS.map(c=>fl[c]).join(',');
+  let frontier=[{fl:SOLVED, seq:[]}];
+  seen.set(key(SOLVED),0); out.push({fl:SOLVED, seq:[], faces:null});
+  while(frontier.length){
+    const nx=[];
+    for(const n of frontier) for(const g of ['x','y','z']){
+      const fl=(()=>{ let st=n.fl; for(const m of ROT_BASE[g]) st=SL.applyFacelets(st, C.SM[m]||SL.SLICE_FACELETS[m]); return st; })();
+      const k=key(fl);
+      if(seen.has(k)) continue;
+      seen.set(k,out.length); out.push({fl, seq:n.seq.concat([g])});
+      nx.push({fl, seq:n.seq.concat([g])});
+    }
+    frontier=nx;
+  }
+  // face map + axis map
+  for(const r of out){
+    r.map={}; for(let i=0;i<6;i++) r.map[FACES[i]] = FACES[SL.CENTERS.indexOf(r.fl[SL.CENTERS[i]])];
+    // r.map[f] = the face whose centre now sits at position f  (inverse view)
+    r.axis={}; for(let a=0;a<3;a++){ const f=['U','R','F'][a]; r.axis[a]=AX(r.map[f]); }
+  }
+  return out;
+})();
+// slice distance of every rotation (BFS over the nine slice moves)
+const ROT_DIST=(()=>{
+  const key=fl=>SL.CENTERS.map(c=>fl[c]).join(',');
+  const idx=new Map(); ROTS.forEach((r,i)=>idx.set(key(r.fl),i));
+  const d=new Int8Array(ROTS.length).fill(-1); d[0]=0;
+  let fr=[ROTS[0].fl];
+  while(fr.length){ const nx=[];
+    for(const fl of fr){ const i=idx.get(key(fl));
+      for(const nm of SL.SLICE_NAMES){ const g=SL.applyFacelets(fl, SL.SLICE_FACELETS[nm]);
+        const j=idx.get(key(g)); if(d[j]<0){ d[j]=d[i]+1; nx.push(g); } } }
+    fr=nx; }
+  return d;
+})();
+// view a state in frame r  (conjugation)
+function view(s, ri){
+  const fl=toFacelets(s);
+  const R=ROTS[ri].fl;
+  const out=new Array(54);
+  for(let i=0;i<54;i++) out[R[i]] = R[fl[i]];   // conjugate
+  return fromFacelets(out);
+}
+
+// physically rotate a state (one-sided; not a change of reference frame)
+function rotate(s, ri){
+  const fl=toFacelets(s), R=ROTS[ri].fl, out=new Array(54);
+  for(let i=0;i<54;i++) out[i]=fl[R[i]];
+  return fromFacelets(out);
+}
+
+return {ROTS,ROT_DIST,view,rotate,toFacelets,fromFacelets};
+})();
+
+const X = (()=>{
+// Expand slice / wide moves into face moves, renaming the moves that follow.
+
+const EXP = {
+  M :{pair:["R","L'"],  rot:"x'"}, "M'":{pair:["R'","L"], rot:'x' }, M2:{pair:["R2","L2"], rot:'x2'},
+  E :{pair:["U","D'"],  rot:"y'"}, "E'":{pair:["U'","D"], rot:'y' }, E2:{pair:["U2","D2"], rot:'y2'},
+  S :{pair:["F'","B"],  rot:'z' }, "S'":{pair:["F","B'"], rot:"z'"}, S2:{pair:["F2","B2"], rot:'z2'},
+  Uw:{pair:["D"], rot:'y' }, "Uw'":{pair:["D'"], rot:"y'"}, Uw2:{pair:["D2"], rot:'y2'},
+  Dw:{pair:["U"], rot:"y'"}, "Dw'":{pair:["U'"], rot:'y' }, Dw2:{pair:["U2"], rot:'y2'},
+  Rw:{pair:["L"], rot:'x' }, "Rw'":{pair:["L'"], rot:"x'"}, Rw2:{pair:["L2"], rot:'x2'},
+  Lw:{pair:["R"], rot:"x'"}, "Lw'":{pair:["R'"], rot:'x' }, Lw2:{pair:["R2"], rot:'x2'},
+  Fw:{pair:["B"], rot:'z' }, "Fw'":{pair:["B'"], rot:"z'"}, Fw2:{pair:["B2"], rot:'z2'},
+  Bw:{pair:["F"], rot:"z'"}, "Bw'":{pair:["F'"], rot:'z' }, Bw2:{pair:["F2"], rot:'z2'},
+};
+// rotation index lookup by generator word
+const ROTIDX={};
+F.ROTS.forEach((r,i)=>ROTIDX[r.seq.join('')||'id']=i);
+function rotOf(name){
+  const w = {x:'x',"x'":'xxx',x2:'xx',y:'y',"y'":'yyy',y2:'yy',z:'z',"z'":'zzz',z2:'zz'}[name];
+  return ROTIDX[w];
+}
+const IDMAP=(()=>{const m={};for(const f of ['U','R','F','D','L','B']) m[f]=f;return m;})();
+function composeMap(acc, name){
+  const step=F.ROTS[rotOf(name)].map, out={};
+  for(const f of ['U','R','F','D','L','B']) out[f]=acc[step[f]];
+  return out;
+}
+const rename=(m,map)=>map[m[0]]+m.slice(1);
+function expandSeq(str){
+  const out=[]; let acc=IDMAP;
+  for(const m of str.trim().split(/\s+/)){
+    if(EXP[m]){ for(const p of EXP[m].pair) out.push(rename(p,acc)); acc=composeMap(acc, EXP[m].rot); }
+    else out.push(rename(m,acc));
+  }
+  // reduce adjacent same-face moves
+  const red=[];
+  for(const m of out){ const n=red.length;
+    if(n && red[n-1][0]===m[0]){ const t=(C.MOVE_AMT[red[n-1]]+C.MOVE_AMT[m])%4;
+      red.pop(); if(t) red.push(C.mkMove(m[0],t)); }
+    else red.push(m); }
+  return red;
+}
+
+return {EXP,expandSeq,composeMap};
+})();
+
+const FE = (()=>{
+// Fast DR-fe predicates.  d = colour axis (CO solved), b = build-face axis.
+
+const EF=SL.EF, FF=f=>Math.floor(f/9), AXOF=c=>[0,1,2,0,1,2][c];
+// slot j -> axis of that facelet
+const EAXIS = EF.map(pr=>[AXOF(FF(pr[0])), AXOF(FF(pr[1]))]);
+// reference facelet index of every slot under the axis-0 convention
+const P0 = SL.PARTNER[0];
+const EREF = EF.map(pr => EAXIS[EF.indexOf(pr)] && (AXOF(FF(pr[0]))===P0?0:(AXOF(FF(pr[1]))===P0?1:(AXOF(FF(pr[0]))===0?0:1))));
+// home index of the d-coloured sticker of every piece (-1 when the piece has none)
+const DIDX = [0,1,2].map(d => EF.map((pr,q)=> AXOF(FF(pr[0]))===d?0:(AXOF(FF(pr[1]))===d?1:-1)));
+
+// every corner's d-coloured sticker lies on a b face
+function coOnFace(s, d, b){
+  for(let p=0;p<8;p++){
+    const j=(C.IDX[d][s.cp[p]] + s.co[p]) % 3;
+    if(C.SLOT_AXES[p][j]!==b) return false;
+  }
+  return true;
+}
+// the four SLICE[d] pieces sit in SLICE[b] positions
+function sliceInFace(s, d, b){
+  let n=0;
+  for(const p of C.SLICE[b]) if(C.IN_SLICE[d][s.ep[p]]) n++;
+  return n===4;
+}
+// fe : d-colour edges whose d sticker is off the b faces
+function feCount(s, d, b){
+  let n=0;
+  for(let p=0;p<12;p++){
+    const q=s.ep[p], j=DIDX[d][q];
+    if(j<0) continue;                                   // slice piece, carries no d colour
+    const slotIdx = (j===EREF[q]) ? (s.eo[0][p]?1-EREF[p]:EREF[p])
+                                  : (s.eo[0][p]?EREF[p]:1-EREF[p]);
+    if(EAXIS[p][slotIdx]!==b) n++;
+  }
+  return n;
+}
+// uniform orientation of the four SLICE[d] pieces with respect to axis e
+function sEO(s, d, e){
+  let n=0;
+  for(let p=0;p<12;p++) if(C.IN_SLICE[d][s.ep[p]]) n+=s.eo[e][p];
+  return n===0?1:(n===4?-1:0);
+}
+// DR-fe on (colour axis d, build face b) with slice-EO axis e
+function isDRfe(s, d, b, e){
+  return sEO(s,d,e)!==0 && coOnFace(s,d,b) && sliceInFace(s,d,b);
+}
+// How many slices a DR-fe state is from a DR.  fe alone does not decide it: the slice
+// pieces' orientation on the colour axis d does too (for pieces in the b slice it equals
+// their orientation on b and is the opposite of the one on the third axis).
+//   oriented    : own face -> DR (fe 0) or DR-2s, another face -> DR-1s (fe 4) or DR-3s
+//   misoriented : own face -> DR-3s,              another face -> DR-2s
+// Build-face moves keep that orientation, and so does a slice, except one on the d axis
+// from another face, which flips it - hence the counts.  tseitsei's examples (DR-1s,
+// DR-2s, DR-3s and DR-2s 8fe) all come out this way.
+function xsType(s, d, b){
+  const o = sEO(s, d, d); if(!o) return null;
+  const fe = feCount(s, d, b);
+  if(b === d) return o > 0 ? (fe === 0 ? 'DR' : 'DR-2s') : 'DR-3s';
+  return o > 0 ? (fe === 4 ? 'DR-1s' : 'DR-3s') : 'DR-2s';
+}
+// classification
+const PAIRS=[["U","D'"],["U'","D"],["U2","D2"],["R","L'"],["R'","L"],["R2","L2"],
+             ["F","B'"],["F'","B"],["F2","B2"]];
+const PAIR_NAMES=["E","E'","E2","M","M'","M2","S","S'","S2"];
+function classify(s, d, e){
+  // offset 0 : built on its own axis
+  if(isDRfe(s,d,d,e)) return {type:xsType(s,d,d), off:0, b:d, fe:feCount(s,d,d)};
+  // offset 1 : built on one of the other two faces
+  for(let b=0;b<3;b++){
+    if(b===d) continue;
+    if(!isDRfe(s,d,b,e)) continue;
+    return {type:xsType(s,d,b), off:1, b, fe:feCount(s,d,b)};
+  }
+  // offset 2 : two slice pairs away from a plain DR-fe
+  for(let i=0;i<9;i++){
+    const v=C.applySeq(s,PAIRS[i]);
+    for(let b=0;b<3;b++) if(isDRfe(v,d,b,e)) return {type:'DR-2s', off:2, b, fe:feCount(v,d,b), via:PAIR_NAMES[i]};
+  }
+  return null;
+}
+
+return {sEO,isDRfe,xsType,feCount,coOnFace,sliceInFace,classify,PAIR_NAMES,EAXIS,EREF,DIDX};
+})();
+
+const D = (()=>{
+
+const FACE_EDGES = { U:[0,1,2,3], D:[4,5,6,7], F:[0,4,8,9], B:[1,5,10,11],
+                            L:[2,6,8,10], R:[3,7,9,11] };
+// DRM in the DR-fe sense: corners whose d sticker is off the b faces,
+// and d-slice pieces missing from the b slice (counted twice, as usual)
+function drmFe(s,d,b){
+  let c=0;
+  for(let p=0;p<8;p++){ const j=(C.IDX[d][s.cp[p]]+s.co[p])%3; if(C.SLOT_AXES[p][j]!==b) c++; }
+  let out=0; for(const p of C.SLICE[b]) if(!C.IN_SLICE[d][s.ep[p]]) out++;
+  return {c, e:2*out};
+}
+// moves that keep the slice EO alive
+function rzpMoves(s, d, e, eoAltering){
+  const base=S.eoMoveSet(e);
+  if(!eoAltering) return base;
+  const extra=[];
+  for(const f of ['U','D','R','L','F','B']){
+    if(C.FACE_AXIS[f]!==e) continue;
+    let n=0; for(const p of FACE_EDGES[f]) if(C.IN_SLICE[d][s.ep[p]]) n++;
+    if(n===0||n===4){ extra.push(f); extra.push(f+"'"); }
+  }
+  return extra.length? base.concat(extra) : base;
+}
+const TRIGGERS_STD = [
+  ['R'],['R L'],['R U R'],["R U' R"],['R U2 R','L F2 L'],['R U L'],["R U' L"],
+  ['R U2 L','L F2 R'],['R U2 F2 R','R D2 B2 L','L B2 U2 R','L F2 D2 L'],['R U2 D L'],
+  ['R L U R L',"R L U' R L"],["R U F2 D' L"],["R U L' U' R"],["R U' R' U' R"],
+  ["R F2 U' R"],["F D B2 D' F"],
+];
+const TRIGGERS_FE = [
+  ['F R F',"F' R F"],          // 3c2e
+  ["R' F R F'"],               // 4c2e  sledge
+  ['M F'],                     // 4c4e  (= R L' U)
+  ['M U2 F'],                  // 4c4e  (= R L' B2 U)
+  ["F R U' L"],                // 7c8e
+  ['R F2 R U R L'],            // 7c8e
+  ['R U2 R U R L'],            // 7c8e
+  ['R U L2 D R L'],            // 7c8e
+  ['R Uw L2 D R L'],           // 7c8e
+];
+const FE_DRM = ['3c2e','4c2e','4c4e','4c4e','7c8e','7c8e','7c8e','7c8e','7c8e'];
+function stdDRM(){
+  return TRIGGERS_STD.map(g=>{ const st=C.applySeq(C.initState(), g[0].split(' '));
+    const m=C.drm(st,0); return m.c+'c'+m.e+'e'; });
+}
+
+return {FACE_EDGES,drmFe,rzpMoves,TRIGGERS_STD,TRIGGERS_FE,FE_DRM,stdDRM};
+})();
+
+const P = (()=>{
+
+// ---------- pruning table: distance to "all d stickers on the b faces" + slice in place ----------
+const COD=[0,1,2].map(d=>{ // goal co coordinate for each (d,b)
+  return [0,1,2].map(b=>{
+    const v=new Int8Array(8); let sum=0;
+    for(let p=0;p<8;p++){ let found=-1;
+      for(let k=0;k<3;k++) if(C.SLOT_AXES[p][(k+C.IDX[d][p])%3]===b) found=k;
+      if(found<0) return -1; v[p]=found; sum+=found; }
+    if(sum%3!==0) return -1;
+    let r=0; for(let p=6;p>=0;p--) r=r*3+v[p];
+    return r;
+  });
+});
+const TAB={};
+function feTable(d,b){
+  const key=d+'_'+b; if(TAB[key]) return TAB[key];
+  const goalCo=COD[d][b]; if(goalCo<0){ TAB[key]=null; return null; }
+  const N=2187*495, tab=new Uint8Array(N).fill(255);
+  const combGoal=(()=>{ // comb coordinate whose occupied set is SLICE[b]
+    const s=C.initState(); const tmp={...s};
+    // build directly: positions SLICE[b] hold SLICE[d] pieces
+    const arr=C.SLICE[b].slice().sort((x,y)=>x-y);
+    return S.combCoord({ep:(()=>{const e=new Int8Array(12); let k=0;
+        const dp=C.SLICE[d], other=[...Array(12).keys()].filter(i=>!C.IN_SLICE[d][i]);
+        let oi=0;
+        for(let p=0;p<12;p++){ if(arr.includes(p)) e[p]=dp[k++]; else e[p]=other[oi++]; }
+        return e;})()}, d);
+  })();
+  const start=goalCo*495+combGoal; tab[start]=0;
+  const q=new Int32Array(N); let head=0,tail=0; q[tail++]=start;
+  const co=S.coMoveTable(d), cb=S.cbMoveTable();
+  const mvs=C.MOVES;
+  const cot=mvs.map(m=>co[m]), cbt=mvs.map(m=>cb[m]);
+  while(head<tail){ const s=q[head++]; const c=(s/495)|0, b2=s%495, nd=tab[s]+1;
+    for(let k=0;k<18;k++){ const ns=cot[k][c]*495+cbt[k][b2]; if(tab[ns]===255){ tab[ns]=nd; q[tail++]=ns; } } }
+  TAB[key]=tab; return tab;
+}
+const feDist=(s,d,b)=>{ const t=feTable(d,b); if(!t) return 99;
+  return t[S.coCoord(s,d)*495+S.combCoord(s,d)]; };
+
+// ---------- classification for a fixed build face ----------
+// d = colour axis, e = axis the slice EO is judged on, b = face the DR-fe is built on
+// (b may be e itself).  The type follows FE.xsType.
+function classifyFor(s,d,e,b){
+  if(!FE.isDRfe(s,d,b,e)) return null;
+  return {type:FE.xsType(s,d,b), fe:FE.feCount(s,d,b), off:b===d?0:1};
+}
+
+// lower bound on the moves needed to reach any DR-fe reading (used after a NISS switch,
+// where the target axes are relabelled)
+function feDistAny(st){
+  let m=99;
+  for(let d=0;d<3;d++) for(let b=0;b<3;b++){
+    if(!feTable(d,b)) continue;
+    const v=feDist(st,d,b); if(v<m) m=v;
+  }
+  return m;
+}
+
+return {feTable,feDist,classifyFor,feDistAny};
+})();
+
+const DR = (()=>{
+
+// ---------- node plumbing ----------
+function pushMove(arr, mv){
+  const n=arr.length;
+  if(n && arr[n-1][0]===mv[0]){ const t=(C.MOVE_AMT[arr[n-1]]+C.MOVE_AMT[mv])%4;
+    if(t===0) return null; return arr.slice(0,n-1).concat([C.mkMove(mv[0],t)]); }
+  return arr.concat([mv]);
+}
+const tot=n=>n.nm.length+n.im.length;
+const mk=(Xs,Y,nm,im,sn,si,ls)=>({X:Xs,Y,nm,im,sn,si,ls});
+const gX=n=>n.X||(n.X=S.invert(n.Y));
+const gY=n=>n.Y||(n.Y=S.invert(n.X));
+const side=(n,s)=>s==='n'?gX(n):gY(n);
+const newStep=n=>mk(n.X,n.Y,n.nm,n.im,[],[],null);
+function expand(node, s, mv){
+  if(s==='n'){ const nm=pushMove(node.nm,mv); if(!nm) return null;
+    return mk(S.rightMul(gX(node),mv), null, nm, node.im, node.sn.concat([mv]), node.si,'n'); }
+  const im=pushMove(node.im,mv); if(!im) return null;
+  return mk(null, S.rightMul(gY(node),mv), node.nm, im, node.sn, node.si.concat([mv]),'i');
+}
+const lastFace=(n,s)=>{const a=s==='n'?n.nm:n.im; return a.length?a[a.length-1][0]:'';};
+// Slice EO can only be broken by a quarter turn on the EO axis, so the trailing block of
+// EO-axis moves must be clockwise quarter turns.  This only holds when the side being
+// turned is the side the slice EO is judged on - with NISS slice EO the last move of the
+// turned side is unconstrained.
+function seoTailOK(node, chk, e){
+  const a = chk==='n'? node.sn : node.si;
+  if(!a.length) return true;
+  let i=a.length-1;
+  if(C.FACE_AXIS[a[i][0]]!==e) return false;
+  while(i>=0 && C.FACE_AXIS[a[i][0]]===e){ if(C.MOVE_AMT[a[i]]!==1) return false; i--; }
+  return true;
+}
+// The RZP-Xs class is invariant under every b-axis move and every half turn, so only a
+// quarter turn off the build face can end the step.
+function rzpTailOK(node, chk, b){
+  const a = chk==='n'? node.sn : node.si;
+  if(!a.length) return true;
+  const m=a[a.length-1];
+  // clockwise only: X and X' share the same class (they differ by a half turn, which
+  // preserves it and is available for free at the start of the next step)
+  return C.FACE_AXIS[m[0]]!==b && C.MOVE_AMT[m]===1;
+}
+const stepEmpty=(n,s)=>((s==='n'?n.sn:n.si).length===0);
+const FOPP={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'}, FORD={U:0,D:1,R:0,L:1,F:0,B:1};
+function skip(node,s,mv){ const lf=lastFace(node,s); if(!lf) return false;
+  const f=mv[0]; if(f===lf) return !stepEmpty(node,s);
+  if(FOPP[lf]===f && FORD[f]<FORD[lf]) return true; return false; }
+const slack=(n,s)=>{const st=s==='n'?n.sn:n.si, full=s==='n'?n.nm:n.im;
+  return (st.length===0&&full.length>0)?1:0;};
+function stepInfo(prev,cur){ const raw=cur.sn.length+cur.si.length;
+  const t=cur.nm.length+cur.im.length, p=prev.nm.length+prev.im.length;
+  return {n:[...cur.sn], i:[...cur.si], raw, cancel:raw-(t-p), total:t, ls:cur.ls}; }
+function fmtStep(st){ const a=[]; if(st.n.length) a.push(st.n.join(' '));
+  if(st.i.length) a.push('('+st.i.join(' ')+')'); return a.join(' ')||'.'; }
+const fmtCount=st=>st.cancel>0?`${st.raw}-${st.cancel}/${st.total}`:`${st.raw}/${st.total}`;
+
+// ---------- generic step search with a state-dependent move set ----------
+function search(start, o){
+  const {movesOf, gate, heur, sides, nissDuring, block1Cap, limit}=o;
+  let budget=o.budget;
+  const out=[], seen=new Set();
+  const emit=(n,g)=>{ const k=n.nm.join(' ')+'|'+n.im.join(' ');
+    if(seen.has(k)) return; seen.add(k); out.push({node:n, gate:g}); };
+  const g0=gate(start); if(g0){ emit(start,g0); return out; }
+  const one=(node,s)=>{
+    if(out.length>=limit) return;
+    const g=gate(node); if(g){ emit(node,g); if(!g.cont) return; }
+    const rem=budget-tot(node); if(rem<=0) return;
+    if(heur){ const h=heur(node,s); if(h!==null&&h>rem+slack(node,s)) return; }
+    for(const mv of movesOf(node,s)){ if(skip(node,s,mv)) continue;
+      const nx=expand(node,s,mv); if(!nx||tot(nx)>budget) continue; one(nx,s); }
+  };
+  // iterative deepening, so that short results are never crowded out by the cap
+  for(let lim=tot(start); lim<=o.budget && out.length<limit; lim++){
+    budget=lim;
+    for(const s of sides) one(start,s);
+  }
+  budget=o.budget;
+  if(nissDuring) for(const s0 of sides){ const s1=s0==='n'?'i':'n';
+    const blk=(node,k)=>{ if(out.length>=limit) return;
+      const g=gate(node); if(g){ emit(node,g); return; }
+      if(tot(node)>=budget) return;
+      one(node,s1); if(k>=block1Cap) return;
+      for(const mv of movesOf(node,s0)){ if(skip(node,s0,mv)) continue;
+        const nx=expand(node,s0,mv); if(!nx||tot(nx)>budget) continue; blk(nx,k+1); } };
+    for(const mv of movesOf(start,s0)){ if(skip(start,s0,mv)) continue;
+      const nx=expand(start,s0,mv); if(!nx||tot(nx)>budget) continue; blk(nx,1); } }
+  return out;
+}
+const ALL=()=>C.MOVES;
+
+// keep only one of the variants that differ purely in the direction of the last move,
+// preferring the clockwise one
+function dedupTail(list){
+  const groups=new Map(), out=[];
+  const lastOf=d=>{ const a=d.step.ls==='i'?d.step.i:d.step.n; return a.length?a[a.length-1]:null; };
+  list.forEach((d,idx)=>{
+    const a=d.step.ls==='i'?d.step.i:d.step.n;
+    if(!a.length){ groups.set('e'+idx,[d]); return; }
+    const other=d.step.ls==='i'?d.step.n:d.step.i;
+    const key=(d.step.ls||'n')+'|'+other.join(' ')+'|'+a.slice(0,-1).join(' ')+'|'+a[a.length-1][0]
+      +'|'+d.type+'|'+d.fe+'|'+d.step.total;
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(d);
+  });
+  for(const g of groups.values()){
+    g.sort((x,y)=>{ const lx=lastOf(x), ly=lastOf(y);
+      return (lx?C.MOVE_AMT[lx]:0)-(ly?C.MOVE_AMT[ly]:0); });
+    out.push(g[0]);
+  }
+  out.sort((x,y)=>x.step.total-y.step.total||fmtStep(x.step).localeCompare(fmtStep(y.step)));
+  return out;
+}
+// ---------- main ----------
+function runDRfe(scr,o){ const it=runDRfeGen(scr,o); let r=it.next();
+  while(!r.done) r=it.next(); return r.value; }
+function* runDRfeGen(scr, o){
+  const opt=Object.assign({ seoMax:2, rzpMax:4, dr:{['DR-1s']:10,['DR-2s']:8,['DR-3s']:6,DR:10},
+    nissSEO:true, seoND:false, rzpNB:true, rzpND:false, drNB:true, drND:false,
+    eoAltering:true, block1Cap:2,
+    trgStd:D.TRIGGERS_STD.map(()=>true), trgFe:D.TRIGGERS_FE.map(()=>true),
+    maxSEO:200, maxRZP:400, maxDR:80 }, o||{});
+  const X0=C.applySeq(C.initState(), C.parseScramble(scr));
+  const root=mk(X0,null,[],[],[],[],null);
+  const cls=new Set();
+  D.stdDRM().forEach((k,i)=>{ if(opt.trgStd[i]) cls.add(k); });
+  D.FE_DRM.forEach((k,i)=>{ if(opt.trgFe[i]) cls.add(k); });
+  const drBudget=Math.max(...Object.values(opt.dr));
+  const results=[]; const units=[]; const seenUnit=new Set(); let unit=0;
+  for(let d=0;d<3;d++) for(let e=0;e<3;e++){
+    if(e===d) continue;
+    for(const mov of ['n','i']) for(const chk of (opt.nissSEO?['n','i']:[mov])){
+      const seoNodes=search(newStep(root), {
+        movesOf:ALL, budget:opt.seoMax,
+        gate:n=>{ const v=FE.sEO(side(n,chk),d,e); if(!v) return null;
+                  if(mov===chk && !seoTailOK(n,chk,e)) return null;
+                  return {mis:v<0}; },
+        heur:null, sides:[mov], nissDuring:opt.seoND&&opt.seoMax>=2,
+        block1Cap:opt.seoMax, limit:opt.maxSEO });
+      for(const so of seoNodes){
+        const uk=d+'_'+e+'_'+chk+'_'+so.node.nm.join(' ')+'|'+so.node.im.join(' ');
+        if(seenUnit.has(uk)) continue; seenUnit.add(uk);
+        units.push({d,e,chk,so});
+      }
+    }
+  }
+  const total=units.length*3; yield {done:0,total};
+  {
+    for(const u of units){
+      const {d,e,chk,so}=u; const sn=so.node;
+        const entry={kind:'sEO', d, e, mis:so.gate.mis, chk, step:stepInfo(root,sn), children:[]};
+        for(let b=0;b<3;b++){
+          if(!P.feTable(d,b)) continue;
+          const movesOf=(n,s)=>D.rzpMoves(side(n,s), d, e, opt.eoAltering);
+          const bm=D.drmFe(side(sn,chk),d,b), baseKey=bm.c+'c'+bm.e+'e';
+          const rzpNodes=search(newStep(sn), {
+            movesOf, budget:opt.rzpMax,
+            gate:n=>{ const m=D.drmFe(side(n,chk),d,b);
+              if(m.c===0&&m.e===0) return null;
+              const key=m.c+'c'+m.e+'e';
+              if(!cls.has(key)) return null;
+              if(tot(n)>0 && key===baseKey) return null;      // the last move must change the DRM
+              if(!rzpTailOK(n,chk,b)) return null;
+              return {drm:m, cont:true}; },
+            heur:null, sides:opt.rzpNB?['n','i']:[chk], nissDuring:opt.rzpND,
+            block1Cap:opt.block1Cap, limit:opt.maxRZP });
+          for(const rz of rzpNodes){
+            const rn=rz.node;
+            const rEntry={kind:'RZP', b, drm:rz.gate.drm, step:stepInfo(sn,rn), children:[]};
+            const drNodes=search(newStep(rn), {
+              movesOf, budget:drBudget,
+              gate:n=>{ const c=P.classifyFor(side(n,chk),d,e,b);
+                if(!c || c.type==='DR') return null;      // a plain DR belongs to EDH
+                if(tot(n)>opt.dr[c.type]) return null;
+                return c; },
+              heur:(n,s)=>s===chk? P.feDist(side(n,chk),d,b) : P.feDistAny(side(n,s)),
+              sides:opt.drNB?['n','i']:[chk], nissDuring:opt.drND,
+              block1Cap:opt.block1Cap, limit:opt.maxDR });
+            for(const dr of drNodes)
+              rEntry.children.push({kind:'DR', ...dr.gate, step:stepInfo(rn,dr.node),
+                e, b, da:d, chk, st:side(dr.node,chk),
+                seoStep:entry.step, rzpStep:rEntry.step, drm:rEntry.drm, mis:entry.mis, nm:[...dr.node.nm], im:[...dr.node.im], fin:null});
+            rEntry.children.sort((a,b2)=>a.step.total-b2.step.total
+              || fmtStep(a.step).localeCompare(fmtStep(b2.step)));
+            rEntry.children=dedupTail(rEntry.children);
+            if(rEntry.children.length) entry.children.push(rEntry);
+          }
+          unit++; yield {done:Math.min(unit,total), total};
+        }
+      if(entry.children.length) results.push(entry);
+    }
+  }
+  return results;
+}
+
+// ---------- slice fix : reach a genuine DR, then the usual optimal finish ----------
+const HMOVES=[0,1,2].map(b=>{
+  const qt={0:['U','D'],1:['R','L'],2:['F','B']}[b];
+  const out=[]; for(const f of qt){ out.push(f, f+'2', f+"'"); }
+  for(const f of ['U','R','F','D','L','B']) if(!qt.includes(f)) out.push(f+'2');
+  return out;
+});
+const SPAIR=[["U","D'"],["U'","D"],["U2","D2"],["R","L'"],["R'","L"],["R2","L2"],
+             ["F","B'"],["F'","B"],["F2","B2"]];
+function fullDRaxis(s){
+  for(let a=0;a<3;a++){
+    if(C.badCorners(s,a)||C.badDrEdges(s,a)) continue;
+    let ok=true; for(let x=0;x<3;x++){ if(x===a) continue; if(!C.eoSolved(s,x)) ok=false; }
+    if(ok) return a;
+  }
+  return -1;
+}
+// enumerate sequences over the build-face domino group that use exactly one slice pair
+
+// ---- pruning for the slice-fix setup ----
+// A DR-1s becomes a genuine DR only when the four flipped edges are gathered into one
+// slice layer, so the distance to that configuration is a lower bound on the setup.
+const COMB_LIST=(()=>{const o=[];for(let a=0;a<12;a++)for(let b=a+1;b<12;b++)
+  for(let c=b+1;c<12;c++)for(let d=c+1;d<12;d++)o.push([a,b,c,d]);return o;})();
+const COMB_ID=new Map(); COMB_LIST.forEach((c,i)=>COMB_ID.set(c.join(','),i));
+const combOf=arr=>COMB_ID.get(arr.slice().sort((x,y)=>x-y).join(','));
+const GATHER=[0,1,2].map(b=>{
+  const H=HMOVES[b];
+  const trans=H.map(m=>{ const st=C.applySeq(C.initState(),[m]); const t=new Int16Array(495);
+    for(let i=0;i<495;i++){ const set=new Uint8Array(12); for(const p of COMB_LIST[i]) set[p]=1;
+      const out=[]; for(let p=0;p<12;p++) if(set[st.ep[p]]) out.push(p);
+      t[i]=combOf(out); }
+    return t; });
+  const tab=new Uint8Array(495).fill(255); const q=[];
+  for(let a=0;a<3;a++){ const i=combOf(C.SLICE[a]); tab[i]=0; q.push(i); }
+  for(let h=0;h<q.length;h++){ const cur=q[h];
+    for(const t of trans){ const n=t[cur]; if(tab[n]===255){ tab[n]=tab[cur]+1; q.push(n); } } }
+  return tab;
+});
+function fePieces(s, d, b){
+  const out=[];
+  for(let p=0;p<12;p++){
+    const q=s.ep[p], j=FE.DIDX[d][q];
+    if(j<0) continue;
+    const idx=(j===FE.EREF[q]) ? (s.eo[0][p]?1-FE.EREF[p]:FE.EREF[p])
+                               : (s.eo[0][p]?FE.EREF[p]:1-FE.EREF[p]);
+    if(FE.EAXIS[p][idx]!==b) out.push(q);
+  }
+  return out;
+}
+function gatherDist(s, pieces, b){
+  const pos=[]; for(let p=0;p<12;p++) if(pieces.includes(s.ep[p])) pos.push(p);
+  if(pos.length!==4) return 0;
+  const v=GATHER[b][combOf(pos)];
+  return v===255?99:v;
+}
+
+// one-slice units.  A slice pair merged with a half turn on the same face is still a
+// single slice and still costs two moves, so all four quarter-turn combinations are used.
+const SUNIT=(()=>{
+  const out=[];
+  for(const [a,b] of [['U','D'],['R','L'],['F','B']]){
+    for(const x of [a,a+"'"]) for(const y of [b,b+"'"]) out.push([x,y]);
+    out.push([a+'2',b+'2']);
+  }
+  return out;
+})();
+// setup in the build-face domino group, then exactly one slice unit, ending there:
+// any move after the slice would be a DR-preserving move and belongs to the finish
+// The slice is always the last move of a step (the four flipped edges are gathered
+// first, then sliced), and it can only work when they already sit in one slice layer.
+// So: expand H-moves only, and try slices exclusively at gathered nodes.
+function gatheredSlice(s, pieces){
+  const pos=[]; for(let p=0;p<12;p++) if(pieces.includes(s.ep[p])) pos.push(p);
+  if(pos.length!==4) return -1;
+  for(let k=0;k<3;k++){ let ok=true; for(const p of pos) if(!C.IN_SLICE[k][p]) ok=false; if(ok) return k; }
+  return -1;
+}
+function oneSliceStep(state, b, maxCost, onHit, pieces, cut){
+  const H=HMOVES[b];
+  const OPPF={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'};
+  // with a cut (the exhaustive scans) a state met again at no lower cost is not walked
+  // again: the setups commute in many ways, and the walk only depends on the state
+  const memo = cut ? new Map() : null;
+  const rec=(s, seq, cost, lastFace)=>{
+    if(cut && cut(s, cost)) return;
+    if(memo){
+      const k=s.cp.join('')+s.co.join('')+s.ep.join(',')+s.eo[0].join('')+s.eo[1].join('');
+      const o=memo.get(k); if(o!==undefined && o<=cost) return; memo.set(k, cost);
+    }
+    if(cost+2<=maxCost){
+      const k = pieces? gatheredSlice(s,pieces) : -2;
+      if(k!==-1){
+        const from = k>=0? 5*k : 0, to = k>=0? 5*k+5 : SUNIT.length;
+        for(let u=from;u<to;u++){ const p=SUNIT[u];
+          if(p[0][0]===lastFace) continue;
+          onHit(C.applySeq(s,p), seq.concat([p[0],p[1]]), cost+2);
+        }
+      }
+    }
+    if(cost>=maxCost-2) return;
+    if(pieces){ const g=gatherDist(s,pieces,b); if(g>maxCost-cost-2) return; }
+    for(const m of H){ if(m[0]===lastFace) continue;
+      // opposite faces commute: one order is enough
+      if(cut && OPPF[lastFace]===m[0] && m[0]<lastFace) continue;
+      rec(C.applyMove(s,m), seq.concat([m]), cost+1, m[0]); }
+  };
+  rec(state, [], 0, '');
+}
+// Every slice fix in the framework (build-face domino setup, then a slice, once per
+// slice the state is away), up to maxCost moves in all, with nothing kept back: each
+// stage is walked in full and the next stage starts from every distinct state, once at
+// its cheapest cost.  cut(state, cost) may stop a branch (a lower bound past the target).
+function feScanAll(state, e, b0, type, da0, maxCost, onDR, cut){
+  const seen=new Map();
+  const keyOf=s=>s.cp.join('')+s.co.join('')+s.ep.join(',')+s.eo[0].join('')+s.eo[1].join('');
+  // every slice still to come costs two moves: a state that is DR-ks under every reading
+  // keeps 2(k-1) moves back from this stage for the slices after it
+  const minRank=st=>{ let r=3; for(let e2=0;e2<3;e2++){ const c=classifyAny(st,e2); if(c && RANK[c.type]<r) r=RANK[c.type]; } return r; };
+  const stage=(st, pre, cost, b, da, rank)=>{
+    const pcs = rank===1? fePieces(st, da, b) : null;
+    const later = rank>1? 2*(minRank(st)-1) : 0;
+    oneSliceStep(st, b, maxCost-cost-Math.max(0, later), (st2, seq, c2)=>{
+      const tot=cost+c2, a=fullDRaxis(st2);
+      if(a>=0){ onDR(pre.concat(seq), a, tot, S.toDomino(st2,a)); return; }
+      if(rank===1) return;
+      const cl=classifyAny(st2,e);
+      if(!cl || RANK[cl.type]>=rank) return;
+      const k=keyOf(st2)+'|'+RANK[cl.type];
+      const o=seen.get(k); if(o!==undefined && o<=tot) return;
+      seen.set(k, tot);
+      stage(st2, pre.concat(seq), tot, cl.b, cl.d, RANK[cl.type]);
+    }, pcs && pcs.length===4? pcs : null, cut? (s, c)=>cut(s, cost+c) : null);
+  };
+  stage(state, [], 0, b0, da0, RANK[type]);
+}
+const RANK={DR:0,'DR-1s':1,'DR-2s':2,'DR-3s':3};
+function classifyAny(s,e){                       // best available reading
+  let best=null;
+  for(let d=0;d<3;d++){ if(d===e) continue;
+    for(let b=0;b<3;b++){ const c=P.classifyFor(s,d,e,b);
+      if(c && (!best||RANK[c.type]<RANK[best.type])) best={...c,d,b}; } }
+  return best;
+}
+// reduce a DR-fe state to a genuine DR, one slice at a time
+// Explore every (H-moves + one slice) continuation up to the depth cap.  Each state that
+// reaches a genuine DR is scored by (moves so far) + (lower bound on the optimal finish),
+// and the best-scoring candidates are kept - the shortest slice fix is not privileged.
+// Walk every (H-moves + one slice) continuation up to the depth cap and hand each
+// genuine DR to the callback.  Nothing is discarded here - the caller prunes.
+function feScan(state, e, b0, type, da0, stageMax, totalMax, onDR){
+  let level=[{st:state, seq:[], cost:0, b:b0, da:da0, rank:RANK[type]}];
+  let any=false;
+  for(let stage=0; stage<3; stage++){
+    const next=[]; const seen=new Set();
+    for(const n of level){
+      const budget=Math.min(stageMax, totalMax-n.cost);
+      if(budget<2) continue;
+      const pcs = n.rank===1? fePieces(n.st, n.da, n.b) : null;
+      oneSliceStep(n.st, n.b, budget, (st2, seq, cost)=>{
+        const a=fullDRaxis(st2);
+        if(a>=0){ any=true; onDR(n.seq.concat(seq), a, n.cost+cost, S.toDomino(st2,a)); return; }
+        if(any || n.rank===1) return;            // a DR-1s needs no intermediate stage
+        if(next.length>3000) return;
+        const cl=classifyAny(st2,e);
+        if(cl && RANK[cl.type]<n.rank){
+          const k=cl.type+'|'+(n.cost+cost)+'|'+seq.join(' ');
+          if(!seen.has(k)){ seen.add(k);
+            next.push({st:st2, seq:n.seq.concat(seq), cost:n.cost+cost, b:cl.b, da:cl.d, rank:RANK[cl.type]}); }
+        }
+      }, pcs && pcs.length===4? pcs : null);
+    }
+    if(any) return;
+    next.sort((x,y)=>x.cost-y.cost||x.rank-y.rank);
+    level=next.slice(0,8);
+    if(!level.length) return;
+  }
+}
+const reduceSeq=a=>{const o=[];for(const m of a){const n=o.length;
+  if(n&&o[n-1][0]===m[0]){const t=(C.MOVE_AMT[o[n-1]]+C.MOVE_AMT[m])%4;o.pop();if(t)o.push(C.mkMove(m[0],t));}
+  else o.push(m);} return o;};
+function computeFeFinish(d, stageMax=7, slack=2, all=false){
+  if(d.fin!==null) return d.fin;
+  const onI = d.chk==='i';
+  const A = onI? d.im : d.nm, B = onI? d.nm : d.im;
+  const lin=x=>reduceSeq(onI? B.concat(C.invertSeq(x)) : x.concat(C.invertSeq(B))).length;
+  // pass 1 - collect every genuine DR with its cheap lower bound
+  const cand=[]; let minLen=99;
+  // Thousands of different fixes reach the very same DR state; the optimal finish only
+  // depends on that state, so keep one representative per (state, moves-to-DR).
+  const seenDR=new Map();
+  feScan(d.st, d.e, d.b, d.type, d.da||0, stageMax, stageMax*3, (seq, axis, len, dom)=>{
+    if(len<minLen) minLen=len;
+    if(len>minLen+slack || cand.length>4000) return;
+    const a1=reduceSeq(A.concat(seq));
+    const drLen=a1.length+B.length;
+    const key=axis+'|'+dom.cp.join(',')+'|'+dom.ep.join(',');
+    const old=seenDR.get(key);
+    if(old!==undefined && old<=drLen) return;          // an equal or shorter route exists
+    let lb=0; try{ lb=S.finishCoords(dom).lb; }catch(err){ lb=0; }
+    seenDR.set(key, drLen);
+    cand.push({seq, axis, dom, lb, a1, drLen});
+  });
+  // pass 2 - solve in order of (moves to DR) + (finish bound), stopping when it cannot improve.
+  // The bound is loose (typically five or six under the true finish), so also cap how many
+  // candidates are actually solved: they are sorted best-first, and the tail almost never
+  // improves on what the head already found.
+  const use=cand.filter(x=>x.seq.length<=minLen+slack)
+                .sort((x,y)=>(x.drLen+x.lb)-(y.drLen+y.lb));
+  let best=null, alts=[], solved=0;
+  const CAP=all?120:60;
+  for(const x of use){
+    if(best && x.drLen+x.lb-2>best.total) break;
+    if(best && solved>=CAP) break;
+    // only a finish short enough to beat the current best is of any use
+    const cap = best? Math.min(20, best.total-x.drLen+2) : 20;
+    if(cap<x.lb) continue;
+    solved++;
+    const r=S.solveFinish(x.dom, all?8:1, cap);
+    if(r.len<0) continue;
+    for(const sol of r.sols){
+      const fin=S.fromDomino(sol, x.axis);
+      const total=lin(reduceSeq(x.a1.concat(fin)));
+      const sub=S.htrSubset(x.dom.cp);
+      const item={fix:x.seq, drLen:x.drLen, fin, finLen:r.len, total, axis:x.axis,
+                  subset:sub.name, htrE:S.htrBadEdges(x.dom.ep)};
+      if(!best || total<best.total){ best={ok:true, ...item, onI}; alts=[item]; }
+      else if(all && total===best.total && alts.length<12) alts.push(item);
+      if(!all) break;
+    }
+  }
+  d.fin = best? {...best, alts} : {ok:false};
+  return d.fin;
+}
+function collectFe(res){ const o=[];
+  for(const s of res) for(const r of s.children) for(const d of r.children) o.push(d);
+  return o; }
+
+return {runDRfe,runDRfeGen,newStep,stepInfo,fmtStep,fmtCount,feScan,feScanAll,computeFeFinish,collectFe};
+})();
+
+const W = (()=>{
+// wrong-axis EO / RZP / DR
+
+// axis on which the d-coloured sticker of the edge at p currently lies
+function stickerAxis(s, p, d){
+  const q=s.ep[p], j=FE.DIDX[d][q];
+  if(j<0) return -1;                                  // not a d-colour edge
+  const idx=(j===FE.EREF[q]) ? (s.eo[0][p]?1-FE.EREF[p]:FE.EREF[p])
+                             : (s.eo[0][p]?FE.EREF[p]:1-FE.EREF[p]);
+  return FE.EAXIS[p][idx];
+}
+// "bad" (flipped) in torchlight's sense, judged with layer axis a:
+//   in the a-slice  -> the d sticker must lie on a d face
+//   otherwise       -> the d sticker must lie on an a face
+function isFlipped(s, p, d, a){
+  const ax=stickerAxis(s,p,d);
+  if(ax<0) return false;
+  return C.IN_SLICE[a][p] ? ax!==d : ax!==a;
+}
+function flippedCount(s, d, a){
+  let n=0; for(let p=0;p<12;p++) if(isFlipped(s,p,d,a)) n++;
+  return n;
+}
+// wrong-axis EO on colour axis d:  d-slice edges oriented on d, and exactly 4 flipped
+function isWAEO(s, d){
+  for(let p=0;p<12;p++) if(C.IN_SLICE[d][s.ep[p]] && s.eo[d][p]) return false;
+  const o=[0,1,2].filter(a=>a!==d);
+  return flippedCount(s,d,o[0])===4 && flippedCount(s,d,o[1])===4;
+}
+// moves that preserve wrong-axis EO: quarter turns off the d axis, half turns on it
+function waMoves(d){
+  const out=[];
+  for(const f of ['U','D','R','L','F','B']){
+    if(C.FACE_AXIS[f]===d) out.push(f+'2');
+    else { out.push(f); out.push(f+'2'); out.push(f+"'"); }
+  }
+  return out;
+}
+// RZP: reduce the d-colour corner stickers onto the b faces.
+//  Xc = corners whose d sticker is on b   |   Ye = 2 x (non-d-slice edges sitting in the f slice)
+//  fs = how many of those edges are flipped
+// The face pair we look at also fixes the slice layer:  U/D face -> E slice,
+// R/L face -> M slice.  Bad edges are the ones in that slice that do not belong there.
+// Xc counts the BAD corners: those whose d-coloured sticker is not on a b face.
+// Ye counts the misplaced edges as usual, and fs is how many of those are flipped.
+function waRZP(s, d, b){
+  let good=0;
+  for(let p=0;p<8;p++){ const j=(C.IDX[d][s.cp[p]]+s.co[p])%3; if(C.SLOT_AXES[p][j]===b) good++; }
+  let e=0, fs=0;
+  for(const p of C.SLICE[b]) if(!C.IN_SLICE[d][s.ep[p]]){ e++; if(isFlipped(s,p,d,b)) fs++; }
+  return {c:8-good, e:2*e, fs};
+}
+const WA_TRIGGERS = [
+  {seq:'Rw',    label:'Rw',      drm:'4c4e', fs:0},
+  {seq:'R U L', label:'R U L',   drm:'3c2e', fs:1},
+  {seq:'R U R', label:'R U R',   drm:'7c8e', fs:1},
+];
+function isDR(s, d){
+  if(C.badCorners(s,d)||C.badDrEdges(s,d)) return false;
+  for(let x=0;x<3;x++){ if(x===d) continue; if(!C.eoSolved(s,x)) return false; }
+  return true;
+}
+function anyDR(s){ for(let d=0;d<3;d++) if(isDR(s,d)) return d; return -1; }
+
+return {isFlipped,flippedCount,isWAEO,waMoves,waRZP,WA_TRIGGERS,isDR,anyDR};
+})();
+
+const WR = (()=>{
+
+// distance to the DR-like configuration (d-colour corner stickers on b, d-slice edges
+// inside the b slice) using only the wrong-axis EO preserving moves
+// Lower bound on the moves needed to reach a position where an enabled trigger fires.
+// The goal set is every (corner-orientation, slice-placement) coordinate whose DRM matches
+// one of the enabled triggers, so the bound stays admissible for a setup+trigger finish.
+const CL=(()=>{const o=[];for(let a=0;a<12;a++)for(let b=a+1;b<12;b++)
+  for(let c=b+1;c<12;c++)for(let d=c+1;d<12;d++)o.push([a,b,c,d]);return o;})();
+const WTAB={};
+// One table per (colour axis, face, trigger).  Each is a single-goal BFS over the
+// (corner-orientation, slice-placement) coordinate, seeded with the exact DRM+fs that the
+// trigger fires on, and the bound adds that trigger's own length.  Taking the minimum over
+// the enabled triggers keeps the bound admissible while staying far tighter than one
+// multi-goal table over every DRM at once.
+const badOf=d=>{ const t=new Uint8Array(2187);
+  for(let i=0;i<2187;i++){ const v=new Int8Array(8); let x=i,sum=0;
+    for(let p=0;p<7;p++){ v[p]=x%3; x=(x-v[p])/3; sum+=v[p]; }
+    v[7]=(3-sum%3)%3; t[i]=v; }
+  return t; };
+function coBad(d,b){                       // bad corner count for each CO coordinate
+  const t=new Uint8Array(2187);
+  for(let i=0;i<2187;i++){
+    const v=new Int8Array(8); let x=i,sum=0;
+    for(let p=0;p<7;p++){ v[p]=x%3; x=(x-v[p])/3; sum+=v[p]; }
+    v[7]=(3-sum%3)%3;
+    let good=0; for(let p=0;p<8;p++) if(C.SLOT_AXES[p][(v[p]+C.IDX[d][p])%3]===b) good++;
+    t[i]=8-good;
+  }
+  return t;
+}
+function edgeBad(d,b){                     // Ye for each slice-placement coordinate
+  const t=new Uint8Array(495);
+  for(let i=0;i<495;i++){ let ov=0; for(const p of CL[i]) if(C.IN_SLICE[b][p]) ov++;
+    t[i]=2*(4-ov); }
+  return t;
+}
+function waTable(d, b, drm){
+  const kk=d+'_'+b+'_'+drm;
+  if(kk in WTAB) return WTAB[kk];
+  const cB=coBad(d,b), eB=edgeBad(d,b);
+  const N=2187*495, tab=new Uint8Array(N).fill(255);
+  const q=new Int32Array(N); let h=0,t=0;
+  for(let i=0;i<2187;i++){ const c=cB[i];
+    for(let j=0;j<495;j++) if(c+'c'+eB[j]+'e'===drm){ const x=i*495+j; tab[x]=0; q[t++]=x; } }
+  if(!t){ WTAB[kk]=null; return null; }
+  const mv=W.waMoves(d), co=S.coMoveTable(d), cb=S.cbMoveTable();
+  const cot=mv.map(m=>co[m]), cbt=mv.map(m=>cb[m]);
+  while(h<t){ const x=q[h++], c=(x/495)|0, e=x%495, nd=tab[x]+1;
+    for(let i=0;i<cot.length;i++){ const ns=cot[i][c]*495+cbt[i][e];
+      if(tab[ns]===255){ tab[ns]=nd; q[t++]=ns; } } }
+  WTAB[kk]=tab; return tab;
+}
+// Exact distance to a real DR (0c0e) using the wrong-axis EO preserving moves.  Every
+// solution ends at a DR, so this is always a valid lower bound and it is far tighter than
+// the trigger-DRM tables once the search gets deep.
+const DTAB={};
+// The DR that a wrong-axis solve reaches always sits on the colour axis d itself, so the
+// goal is simply "CO solved and the d-slice edges home" in d's own coordinates.  A single
+// goal makes this far tighter than the trigger-DRM tables.
+function waDRTable(d){
+  const k=''+d; if(k in DTAB) return DTAB[k];
+  const N=2187*495, tab=new Uint8Array(N).fill(255);
+  const q=new Int32Array(N); let h=0,t=0;
+  const goal=S.coCoord(C.initState(),d)*495+S.combCoord(C.initState(),d);
+  tab[goal]=0; q[t++]=goal;
+  const mv=W.waMoves(d), co=S.coMoveTable(d), cb=S.cbMoveTable();
+  const cot=mv.map(m=>co[m]), cbt=mv.map(m=>cb[m]);
+  while(h<t){ const x=q[h++], c=(x/495)|0, e=x%495, nd=tab[x]+1;
+    for(let i=0;i<cot.length;i++){ const ns=cot[i][c]*495+cbt[i][e];
+      if(tab[ns]===255){ tab[ns]=nd; q[t++]=ns; } } }
+  DTAB[k]=tab; return tab;
+}
+// bound = min over enabled triggers of (distance to that trigger's DRM) + (its length)
+function waBound(vars, d, b){
+  const seen=new Map();
+  for(const v of vars){ const cur=seen.get(v.drm);
+    if(cur===undefined || v.moves.length<cur) seen.set(v.drm, v.moves.length); }
+  const parts=[];
+  for(const [drm,len] of seen){ const tb=waTable(d,b,drm); if(tb) parts.push({tb,len}); }
+  if(!parts.length) return null;
+  // collapse the per-trigger tables into one, so a lookup is a single array read
+  const N=2187*495, merged=new Uint8Array(N).fill(99);
+  for(const p of parts){ const tb=p.tb, add=p.len;
+    for(let i=0;i<N;i++){ const x=tb[i]; if(x===255) continue;
+      const v=x+add; if(v<merged[i]) merged[i]=v; } }
+  const dt=waDRTable(d);
+  if(dt) for(let i=0;i<N;i++){ const x=dt[i];
+    if(x!==255 && x>merged[i]) merged[i]=x; }
+  return s=>merged[S.coCoord(s,d)*495+S.combCoord(s,d)];
+}
+
+// ---- node plumbing (single sided: wrong-axis EO is not NISS preserved) ----
+function pushMove(arr, mv){
+  const n=arr.length;
+  if(n && arr[n-1][0]===mv[0]){ const t=(C.MOVE_AMT[arr[n-1]]+C.MOVE_AMT[mv])%4;
+    if(t===0) return null; return arr.slice(0,n-1).concat([C.mkMove(mv[0],t)]); }
+  return arr.concat([mv]);
+}
+const FOPP={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'}, FORD={U:0,D:1,R:0,L:1,F:0,B:1};
+function skip(seq, stepLen, mv){
+  if(!seq.length) return false;
+  const lf=seq[seq.length-1][0], f=mv[0];
+  if(f===lf) return stepLen>0;                       // merging only at a step boundary
+  if(FOPP[lf]===f && FORD[f]<FORD[lf]) return true;
+  return false;
+}
+const mk=(st,seq,step)=>({st,seq,step});
+// The trailing block of moves on `axis` must be clockwise quarter turns.  Anything else
+// either belongs to the next step's move set (so it can be deferred at no cost) or is
+// recovered by the half turn that opens the next step.
+function tailOK(seq, from, axis){
+  if(seq.length<=from) return true;
+  let i=seq.length-1;
+  if(C.FACE_AXIS[seq[i][0]]!==axis) return false;
+  while(i>=0 && C.FACE_AXIS[seq[i][0]]===axis){
+    if(C.MOVE_AMT[seq[i]]!==1) return false;
+    i--;
+  }
+  return true;
+}
+function fmtSeq(a){ return a.length? a.join(' ') : '.'; }
+function cnt(step, raw, total){ const can=raw-step;
+  return can>0? `${raw}-${can}/${total}` : `${raw}/${total}`; }
+
+// ---- trigger variants: all symmetric images that fit (colour axis d, face b) ----
+const VC={};
+const VEC={U:[0,1,0],D:[0,-1,0],R:[1,0,0],L:[-1,0,0],F:[0,0,1],B:[0,0,-1]};
+const FACEOF=v=>Object.keys(VEC).find(k=>VEC[k].every((x,i)=>x===v[i]));
+const SYMS=(()=>{ const out=[], perms=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  for(const p of perms) for(let m=0;m<8;m++){
+    const s=[(m&1)?-1:1,(m&2)?-1:1,(m&4)?-1:1];
+    const sgn=(p[0]===0?(p[1]===1?1:-1):p[0]===1?(p[1]===2?1:-1):(p[1]===0?1:-1));
+    const map={};
+    for(const f of Object.keys(VEC)){ const v=VEC[f], r=[0,0,0];
+      for(let i=0;i<3;i++) r[p[i]]=s[i]*v[i]; map[f]=FACEOF(r); }
+    out.push({map, mirror:sgn*s[0]*s[1]*s[2]<0});
+  } return out; })();
+function waVariants(d, b, enabled){
+  const key=d+'_'+b+'_'+enabled.join('');
+  if(VC[key]) return VC[key];
+  const seen=new Set(), out=[];
+  W.WA_TRIGGERS.forEach((t,i)=>{
+    if(!enabled[i]) return;
+    const base=X.expandSeq(t.seq);                    // Rw -> L, etc.
+    for(const sy of SYMS){
+      // the reference solve has colour axis FB and face pair UD
+      if(C.FACE_AXIS[sy.map['F']]!==d) continue;
+      if(C.FACE_AXIS[sy.map['U']]!==b) continue;
+      const mv=base.map(m=>{ let a=C.MOVE_AMT[m]; if(sy.mirror&&a!==2) a=4-a;
+        return C.mkMove(sy.map[m[0]],a); });
+      const k=mv.join(' ');
+      if(seen.has(k)) continue; seen.add(k);
+      out.push({moves:mv, gi:i, drm:t.drm, fs:t.fs, label:t.label});
+    }
+  });
+  out.sort((x,y)=>x.moves.length-y.moves.length);
+  VC[key]=out; return out;
+}
+
+// ---- main ----
+function runWA(scr, o){ const it=runWAGen(scr,o); let r=it.next();
+  while(!r.done) r=it.next(); return r.value; }
+function* runWAGen(scrStr, opt0){
+  const opt=Object.assign({eoMax:2, rzpMax:3, drMax:11,
+    triggers:W.WA_TRIGGERS.map(()=>true), maxEO:200, maxRZP:400, maxDR:200}, opt0||{});
+  const X0=C.applySeq(C.initState(), C.parseScramble(scrStr));
+  // --- step 1: wrong-axis EO (any of the 18 moves) ---
+  const eoNodes=[]; const seenEO=new Set();
+  const addEO=(d, st, seq)=>{
+    const k=d+'|'+seq.join(' ');
+    if(seenEO.has(k)) return;
+    seenEO.add(k); eoNodes.push({d, st, seq:[...seq]});
+  };
+  const eoRec=(st, seq)=>{
+    for(let d=0;d<3;d++) if(W.isWAEO(st,d) && tailOK(seq,0,d)){
+      addEO(d, st, seq);
+      // the counter-clockwise twin of the ending is the same length and is also a
+      // wrong-axis EO, but it reaches different RZP classes, so keep it too
+      const n=seq.length;
+      if(n){ const lm=seq[n-1];
+        if(C.FACE_AXIS[lm[0]]===d && C.MOVE_AMT[lm]===1){
+          const tw=seq.slice(0,n-1).concat([C.mkMove(lm[0],3)]);
+          const st2=C.applyMove(st, C.mkMove(lm[0],2));
+          if(W.isWAEO(st2,d)) addEO(d, st2, tw);
+        } }
+    }
+    if(seq.length>=opt.eoMax) return;
+    for(const mv of C.MOVES){ if(skip(seq,seq.length,mv)) continue;
+      const ns=pushMove(seq,mv); if(!ns||ns.length>opt.eoMax) continue;
+      eoRec(C.applyMove(st,mv), ns); }
+  };
+  eoRec(X0, []);
+  const units=[]; for(const e of eoNodes) for(let b=0;b<3;b++) if(b!==e.d) units.push({e,b});
+  yield {done:0,total:units.length||1};
+  const results=[]; let u=0;
+  for(const {e,b} of units){
+    const d=e.d, mvSet=W.waMoves(d);
+    const vars=waVariants(d,b,opt.triggers);
+    if(!vars.length){ u++; yield {done:u,total:units.length}; continue; }
+    const want=new Set(vars.map(v=>v.drm+'|'+v.fs));
+    const base=W.waRZP(e.st,d,b), baseKey=base.c+'c'+base.e+'e';
+    const bound=waBound(vars,d,b);
+    if(!bound){ u++; yield {done:u,total:units.length}; continue; }
+
+    const entry={kind:'WAEO', d, b, seq:e.seq, children:[]};
+    // --- step 2: wrong-axis RZP ---
+    // `step` counts the moves turned inside this step.  The first move of a step may
+    // merge into the previous step's last move (B + B2 = B'); that is the same position
+    // reached one move earlier, so it costs neither a move nor a step of depth.
+    const rzpRec=(st, seq, step, merged)=>{
+      const r=W.waRZP(st,d,b);
+      const key=r.c+'c'+r.e+'e';
+      const f=3-d-b;
+      // Only a quarter turn off the build face can change the RZP class, so that is what
+      // must end the step.  Both directions have to stay: X and X' land on the same class
+      // but at different distances from a DR, so normalising to clockwise loses solutions.
+      const last=seq.length? seq[seq.length-1] : null;
+      const endsOK = step===0 ||
+        (last && C.FACE_AXIS[last[0]]===f && C.MOVE_AMT[last]!==2);
+      if(!(r.c===0&&r.e===0) && want.has(key+'|'+r.fs) && (step===0 || key!==baseKey) && endsOK){
+        const rEntry={kind:'RZP', drm:r, seq:[...seq], step, children:[]};
+        const ok=vars.filter(v=>v.drm===key && v.fs===r.fs);
+        if(ok.length){
+          let drCap=0;
+          const drRec=(s2, sq, sp, dmerged)=>{
+            for(const v of ok){
+              let x=s2, q=sq;
+              for(const m of v.moves){ const nq=pushMove(q,m); if(!nq){ q=null; break; }
+                q=nq; x=C.applyMove(x,m); }
+              if(!q || q.length>opt.drMax) continue;
+              const lm=q[q.length-1];
+              if(C.MOVE_AMT[lm]!==1) continue;
+              if(W.anyDR(x)<0) continue;
+              rEntry.children.push({kind:'DR', seq:[...q], raw:sp+v.moves.length,
+                trigger:v.gi, label:v.label, axis:W.anyDR(x), st:x});
+            }
+            if(sp>=drCap || sq.length>=opt.drMax || rEntry.children.length>=opt.maxDR) return;
+            if(sq.length + bound(s2) > opt.drMax) return;
+            for(const mv of mvSet){ if(skip(sq,sp,mv)) continue;
+              const nq=pushMove(sq,mv); if(!nq||nq.length>opt.drMax) continue;
+              drRec(C.applyMove(s2,mv), nq, sp+1, dmerged); }
+          };
+          for(let lim=0; lim+seq.length<=opt.drMax; lim++){
+            drCap=lim;
+            drRec(st, seq, 0, false);
+            if(rEntry.children.length) break;
+          }
+        }
+        if(rEntry.children.length){
+          const seen=new Set(); rEntry.children=rEntry.children.filter(c=>{
+            const kk=c.seq.join(' '); if(seen.has(kk)) return false; seen.add(kk); return true; });
+          rEntry.children.sort((a,c)=>a.seq.length-c.seq.length);
+          entry.children.push(rEntry);
+        }
+      }
+      if(seq.length>=e.seq.length+opt.rzpMax || entry.children.length>=opt.maxRZP) return;
+      if(seq.length + bound(st) > opt.drMax) return;
+      for(const mv of mvSet){ if(skip(seq,step,mv)) continue;
+        const ns=pushMove(seq,mv); if(!ns||ns.length>e.seq.length+opt.rzpMax) continue;
+        rzpRec(C.applyMove(st,mv), ns, step+1, merged); }
+    };
+    rzpRec(e.st, e.seq, 0, false);
+    if(entry.children.length) results.push(entry);
+    u++; yield {done:u,total:units.length};
+  }
+  results.sort((a,b2)=>a.seq.length-b2.seq.length);
+  return results;
+}
+function collectWA(res){ const o=[];
+  for(const e of res) for(const r of e.children) for(const d of r.children) o.push({e,r,d});
+  return o; }
+function waFinish(item){
+  if(item.d.fin) return item.d.fin;
+  const r=S.solveFinish(S.toDomino(item.d.st, item.d.axis), 8);
+  if(r.len<0){ item.d.fin={ok:false}; return item.d.fin; }
+  let best=null;
+  for(const sol of r.sols){ const fin=S.fromDomino(sol, item.d.axis);
+    const all=[]; for(const m of item.d.seq.concat(fin)){ const n=all.length;
+      if(n&&all[n-1][0]===m[0]){ const t=(C.MOVE_AMT[all[n-1]]+C.MOVE_AMT[m])%4; all.pop(); if(t) all.push(C.mkMove(m[0],t)); }
+      else all.push(m); }
+    if(!best||all.length<best.total) best={ok:true, fin, finLen:r.len, total:all.length};
+  }
+  item.d.fin=best; return best;
+}
+
+return {runWA,runWAGen,collectWA,waFinish,fmtSeq,cnt,waVariants};
+})();
+
+const E = (()=>{
+
+// ---------- trigger library ----------
+const TRIGGERS = [
+  ['R'],
+  ['R L'],
+  ['R U R'],
+  ["R U' R"],
+  ['R U2 R','L F2 L'],
+  ['R U L'],
+  ["R U' L"],
+  ['R U2 L','L F2 R'],
+  ['R U2 F2 R','R D2 B2 L','L B2 U2 R','L F2 D2 L'],
+  ['R U2 D L'],
+  ['R L U R L',"R L U' R L"],
+  ["R U F2 D' L"],
+  ["R U L' U' R"],
+  ["R U' R' U' R"],
+  ["R F2 U' R"],
+  ["F D B2 D' F"],
+];
+function triggerInfo(){
+  return TRIGGERS.map(g=>{
+    const st=C.applySeq(C.initState(), g[0].split(' '));
+    const d=C.drm(st,0);
+    return {seqs:g, label:g.join(', '), drm:d, key:d.c+'c'+d.e+'e'};
+  });
+}
+// ---- 48 cube symmetries as face relabelings ----
+const VEC={U:[0,1,0],D:[0,-1,0],R:[1,0,0],L:[-1,0,0],F:[0,0,1],B:[0,0,-1]};
+const FACEOF=v=>Object.keys(VEC).find(k=>VEC[k][0]===v[0]&&VEC[k][1]===v[1]&&VEC[k][2]===v[2]);
+const SYMS=(()=>{
+  const out=[], perms=[[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  const sgn=p=>((p[0]===0?(p[1]===1?1:-1):p[0]===1?(p[1]===2?1:-1):(p[1]===0?1:-1)));
+  for(const p of perms) for(let m=0;m<8;m++){
+    const s=[(m&1)?-1:1,(m&2)?-1:1,(m&4)?-1:1];
+    const det=sgn(p)*s[0]*s[1]*s[2];
+    const map={};
+    for(const f of Object.keys(VEC)){ const v=VEC[f], r=[0,0,0];
+      for(let i=0;i<3;i++) r[p[i]]=s[i]*v[i];
+      map[f]=FACEOF(r); }
+    out.push({map, mirror:det<0});
+  }
+  return out;
+})();
+const axImg=(map,ax)=>C.FACE_AXIS[map[['U','R','F'][ax]]];
+// canonical EO axis of a trigger written for DR = UD: the axis (RL or FB) with no quarter turn
+function eAxisOf(mv){
+  let qtRL=false, qtFB=false;
+  for(const m of mv){ if(C.MOVE_AMT[m]===2) continue;
+    if(C.FACE_AXIS[m[0]]===1) qtRL=true; if(C.FACE_AXIS[m[0]]===2) qtFB=true; }
+  return qtRL? 2 : 1;   // if R/L quarter turns are used, EO must be on FB
+}
+// all trigger variants valid for (eoAxis, drAxis); last move canonicalised to clockwise
+const VCACHE={};
+function variantsFor(eoAxis, drAxis){
+  const key=eoAxis+'_'+drAxis; if(VCACHE[key]) return VCACHE[key];
+  const f=3-eoAxis-drAxis, seen=new Set(), out=[];
+  TRIGGERS.forEach((grp,gi)=>{ for(const seq of grp){
+    const mv=seq.split(' '), e0=eAxisOf(mv);
+    for(const sy of SYMS){
+      if(axImg(sy.map,0)!==drAxis) continue;
+      if(axImg(sy.map,e0)!==eoAxis) continue;
+      const t=mv.map(m=>{ let a=C.MOVE_AMT[m]; if(sy.mirror&&a!==2) a=4-a; return C.mkMove(sy.map[m[0]],a); });
+      const last=t[t.length-1];
+      if(C.FACE_AXIS[last[0]]!==f || C.MOVE_AMT[last]===2) continue;
+      if(C.FACE_AXIS[t[0][0]]!==f || C.MOVE_AMT[t[0]]===2) continue;
+      // canonicalise the whole trailing run on axis f to clockwise
+      let bad=false;
+      for(let i=t.length-1; i>=0 && C.FACE_AXIS[t[i][0]]===f; i--){
+        if(C.MOVE_AMT[t[i]]===2){ bad=true; break; }
+        t[i]=C.mkMove(t[i][0],1);
+      }
+      if(bad) continue;
+      // canonical order for adjacent commuting faces (U before D, R before L, F before B)
+      for(let i=0;i<t.length-1;i++)
+        if(C.FACE_AXIS[t[i][0]]===C.FACE_AXIS[t[i+1][0]] && FORD[t[i+1][0]]<FORD[t[i][0]]){
+          const tmp=t[i]; t[i]=t[i+1]; t[i+1]=tmp; }
+      const k=t.join(' ');
+      if(seen.has(k)) continue; seen.add(k);
+      out.push({moves:t, gi, key:k});
+    }
+  }});
+  out.sort((a,b)=>a.moves.length-b.moves.length);
+  VCACHE[key]=out; return out;
+}
+
+// ---------- move-list helpers ----------
+function pushMove(arr, mv){
+  const n=arr.length;
+  if(n && arr[n-1][0]===mv[0]){
+    const t=(C.MOVE_AMT[arr[n-1]]+C.MOVE_AMT[mv])%4;
+    if(t===0) return null;
+    return arr.slice(0,n-1).concat([C.mkMove(mv[0],t)]);
+  }
+  return arr.concat([mv]);
+}
+function reduceSeq(arr){ let o=[]; for(const m of arr){ const r=pushMove(o,m); o = r===null? o.slice(0,-1) : r; } return o; }
+const totalOf = n=>n.nm.length+n.im.length;
+function mkNode(X,Y,nm,im,sn,si,ls){ return {X,Y,nm,im,sn,si,ls}; }
+function newStep(node){ return mkNode(node.X,node.Y,node.nm,node.im,[],[],null); }
+// only the side currently being extended is materialised; the opposite side is
+// inverted lazily (needed at a NISS switch and when reporting ARM).
+const gX=n=>n.X||(n.X=S.invert(n.Y));
+const gY=n=>n.Y||(n.Y=S.invert(n.X));
+// every gate predicate (EO solved / DR / DRM counts) is invariant under inversion,
+// so it may be evaluated on whichever side happens to be materialised.
+const gAny=n=>n.X||n.Y;
+// drop the three flip arrays once EO is finished: nothing after the EO step reads them
+const stripEO=n=>{ const f=x=>x?{ep:x.ep,cp:x.cp,co:x.co,eo:null}:null;
+  return mkNode(f(n.X), f(n.Y), n.nm, n.im, [], [], null); };
+
+function expand(node, side, mv){
+  if(side==='n'){
+    const nm=pushMove(node.nm, mv); if(!nm) return null;
+    return mkNode(S.rightMul(gX(node), mv), null, nm, node.im, node.sn.concat([mv]), node.si, 'n');
+  } else {
+    const im=pushMove(node.im, mv); if(!im) return null;
+    return mkNode(null, S.rightMul(gY(node), mv), node.nm, im, node.sn, node.si.concat([mv]), 'i');
+  }
+}
+const lastFace=(node,side)=>{ const a=side==='n'?node.nm:node.im; return a.length?a[a.length-1][0]:''; };
+const stepEmpty=(node,side)=>((side==='n'?node.sn:node.si).length===0);
+// at a step boundary the next move can merge with the previous step's last move,
+// so one move of the heuristic may cost nothing
+const slack=(node,side)=>{ const st=side==='n'?node.sn:node.si, full=side==='n'?node.nm:node.im;
+  return (st.length===0 && full.length>0)?1:0; };
+const FOPP={U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'}, FORD={U:0,D:1,R:0,L:1,F:0,B:1};
+function skipMove(node, side, mv){
+  const lf=lastFace(node,side); if(!lf) return false;
+  const f=mv[0];
+  if(f===lf) return !stepEmpty(node,side);          // allow merging only at a step boundary
+  if(FOPP[lf]===f && FORD[f]<FORD[lf]) return true; // canonical order for commuting faces
+  return false;
+}
+// the trailing run of moves on `axis` at the end of each non-empty side must consist
+// only of clockwise quarter turns (F B is kept; F' B / F B' / F2 B are not)
+function tailOK(node, axis){
+  for(const a of [node.sn, node.si]){
+    if(!a.length) continue;
+    let i=a.length-1;
+    if(C.FACE_AXIS[a[i][0]]!==axis) return false;
+    while(i>=0 && C.FACE_AXIS[a[i][0]]===axis){
+      if(C.MOVE_AMT[a[i]]!==1) return false;
+      i--;
+    }
+  }
+  return true;
+}
+
+// ============ step search ============
+function stepSearch(start, opt){
+  const {moveSet, budget, gate, heur, sides, nissDuring, block1Cap, limit} = opt;
+  const out=[], seen=new Set();
+  const emit=(node,g)=>{
+    const key=node.nm.join(' ')+'|'+node.im.join(' ');
+    if(seen.has(key)) return; seen.add(key);
+    out.push({node, gate:g});
+  };
+  const g0=gate(start); if(g0){ emit(start,g0); return out; }
+  const oneSided=(node, side)=>{
+    if(out.length>=limit) return;
+    const g=gate(node); if(g){ emit(node,g); return; }
+    const rem=budget-totalOf(node); if(rem<=0) return;
+    const h=heur(node,side);
+    if(h!==null && h>rem+slack(node,side)) return;
+    for(const mv of moveSet){
+      if(skipMove(node,side,mv)) continue;
+      const nx=expand(node,side,mv); if(!nx) continue;
+      if(totalOf(nx)>budget) continue;
+      oneSided(nx, side);
+    }
+  };
+  for(const s of sides) oneSided(start, s);
+  if(nissDuring){
+    for(const s0 of sides){
+      const s1 = s0==='n'?'i':'n';
+      const blk1=(node,k)=>{
+        if(out.length>=limit) return;
+        const g=gate(node); if(g){ emit(node,g); return; }
+        if(totalOf(node)>=budget) return;
+        oneSided(node, s1);
+        if(k>=block1Cap) return;
+        for(const mv of moveSet){
+          if(skipMove(node,s0,mv)) continue;
+          const nx=expand(node,s0,mv); if(!nx) continue;
+          if(totalOf(nx)>budget) continue;
+          blk1(nx,k+1);
+        }
+      };
+      for(const mv of moveSet){
+        if(skipMove(start,s0,mv)) continue;
+        const nx=expand(start,s0,mv); if(!nx) continue;
+        if(totalOf(nx)>budget) continue;
+        blk1(nx,1);
+      }
+    }
+  }
+  return out;
+}
+// DR step = setup (no quarter turn on the third axis) + one complete trigger
+function drStep(start, opt){
+  const {setupSet, budget, drAxis, f, vars, heur, sides, nissDuring, block1Cap, limit}=opt;
+  const out=[], seen=new Set();
+  const tryTrig=(node, side)=>{
+    for(const v of vars){
+      if(totalOf(node)+v.moves.length>budget+0) { /* may still cancel */ }
+      let nx=node, ok=true;
+      for(const mv of v.moves){ const t=expand(nx,side,mv); if(!t){ok=false;break;} nx=t; }
+      if(!ok) continue;
+      if(totalOf(nx)>budget) continue;
+      if(!C.isDR(gAny(nx),drAxis)) continue;
+      if(!tailOK(nx,f)) continue;
+      const key=nx.nm.join(' ')+'|'+nx.im.join(' ');
+      if(seen.has(key)) continue; seen.add(key);
+      out.push({node:nx, trigger:v.gi});
+      if(out.length>=limit) return;
+    }
+  };
+  const setup=(node, side)=>{
+    if(out.length>=limit) return;
+    tryTrig(node, side);
+    const rem=budget-totalOf(node); if(rem<1) return;
+    const h=heur(node,side); if(h!==null && h>rem+slack(node,side)) return;
+    for(const mv of setupSet){
+      if(skipMove(node,side,mv)) continue;
+      const nx=expand(node,side,mv); if(!nx) continue;
+      if(totalOf(nx)>budget) continue;
+      setup(nx, side);
+    }
+  };
+  for(const s of sides) setup(start, s);
+  if(nissDuring){
+    for(const s0 of sides){
+      const s1=s0==='n'?'i':'n';
+      const blk=(node,k)=>{
+        if(out.length>=limit) return;
+        setup(node, s1);
+        if(k>=block1Cap || totalOf(node)>=budget) return;
+        for(const mv of setupSet){
+          if(skipMove(node,s0,mv)) continue;
+          const nx=expand(node,s0,mv); if(!nx) continue;
+          if(totalOf(nx)>budget) continue;
+          blk(nx,k+1);
+        }
+      };
+      for(const mv of setupSet){
+        if(skipMove(start,s0,mv)) continue;
+        const nx=expand(start,s0,mv); if(!nx) continue;
+        if(totalOf(nx)>budget) continue;
+        blk(nx,1);
+      }
+    }
+  }
+  return out;
+}
+function stepInfo(prev, cur){
+  const raw = cur.sn.length + cur.si.length;
+  const t   = cur.nm.length + cur.im.length;
+  const p   = prev.nm.length + prev.im.length;
+  return { n:[...cur.sn], i:[...cur.si], raw, cancel: raw-(t-p), total:t, ls:cur.ls };
+}
+function fmtStep(st){
+  const parts=[];
+  if(st.n.length) parts.push(st.n.join(' '));
+  if(st.i.length) parts.push('('+st.i.join(' ')+')');
+  return parts.join(' ') || '.';
+}
+function fmtCount(st){ return st.cancel>0 ? `${st.raw}-${st.cancel}/${st.total}` : `${st.raw}/${st.total}`; }
+const AXK=['UD','RL','FB'];
+const drs=d=>`DR-${d.c}c${d.e}e`;
+const ars=a=>`AR-${a.c}c${a.e}e`;
+
+// ============ main ============
+function runEDH(scrambleStr, o){
+  const it=runEDHGen(scrambleStr,o); let r=it.next();
+  while(!r.done) r=it.next();
+  return r.value;
+}
+function* runEDHGen(scrambleStr, o){
+  const opt = Object.assign({
+    eoMax:4, rzpMax:5, drMax:11,
+    eoNiss:true, rzpNissBefore:true, rzpNiss:false, drNissBefore:true, drNiss:false,
+    block1Cap:3, triggers:TRIGGERS.map(()=>true),
+    maxEO:400, maxRZP:400, maxDR:80, axes:[0,1,2],
+  }, o||{});
+  const scr = C.parseScramble(scrambleStr);
+  const X0 = C.applySeq(C.initState(), scr);
+  const root = mkNode(X0, null, [], [], [], [], null);
+  const tinfo=triggerInfo(); const cls=new Set();
+  tinfo.forEach((t,i)=>{ if(opt.triggers[i]) cls.add(t.key); });
+  const clsSig=[...cls].sort().join('|');
+
+  // --- phase 1: EO (cheap, exactly pruned) ---
+  const eoList=[];
+  for(const eoAxis of opt.axes){
+    const eoTab=S.eoTable(eoAxis);
+    const eoNodes = stepSearch(newStep(root), {
+      moveSet:C.MOVES, budget:opt.eoMax,
+      gate:n=>(C.eoSolved(gAny(n),eoAxis)&&tailOK(n,eoAxis))?{}:null,
+      heur:(n,side)=>eoTab[S.eoCoord(side==='n'?gX(n):gY(n), eoAxis)],
+      sides:['n','i'], nissDuring:opt.eoNiss, block1Cap:opt.eoMax, limit:opt.maxEO,
+    });
+    for(const eo of eoNodes) eoList.push({eoAxis, enode:eo.node});
+  }
+  // --- phase 2: RZP + DR ---
+  const results=[];
+  const totalUnits=eoList.length*2; let unit=0;
+  yield {done:0, total:totalUnits};
+  {
+    for(const {eoAxis, enode} of eoList){
+      const mvSet=S.eoMoveSet(eoAxis);
+      const drAxes=[0,1,2].filter(a=>a!==eoAxis);
+      const entry={ kind:'EO', axis:eoAxis, step:stepInfo(root,enode),
+        drms:drAxes.map(a=>({axis:a, drm:C.drm(gAny(enode),a)})), children:[] };
+      results.push(entry);
+      for(const drAxis of drAxes){
+        const f=3-eoAxis-drAxis;
+        const drTab=S.drTable(eoAxis, drAxis);
+        const rzpTab=S.rzpTable(eoAxis, drAxis, cls, clsSig);
+        const rzpNodes = stepSearch(stripEO(enode), {
+          moveSet:mvSet, budget:opt.rzpMax,
+          gate:n=>{ const s=gAny(n);
+                    if(C.isDR(s,drAxis)) return null;
+                    if(!tailOK(n,f)) return null;
+                    const d=C.drm(s,drAxis); return cls.has(d.c+'c'+d.e+'e')?{drm:d}:null; },
+          heur:(n,side)=>rzpTab[S.coCoord(side==='n'?gX(n):gY(n),drAxis)*495
+                              +S.combCoord(side==='n'?gX(n):gY(n),drAxis)],
+          sides:opt.rzpNissBefore?['n','i']:['n'], nissDuring:opt.rzpNiss,
+          block1Cap:Math.min(opt.block1Cap,4), limit:opt.maxRZP,
+        });
+        for(const rz of rzpNodes){
+          const rnode=rz.node;
+          const rEntry={ kind:'RZP', axis:drAxis, step:stepInfo(enode,rnode),
+            drm:C.drm(gAny(rnode),drAxis),
+            armN:C.arm(gX(rnode),drAxis,f), armI:C.arm(gY(rnode),drAxis,f), children:[] };
+          const vars=variantsFor(eoAxis,drAxis).filter(v=>opt.triggers[v.gi]);
+          const drNodes = drStep(newStep(rnode), {
+            setupSet:mvSet.filter(m=>!(C.FACE_AXIS[m[0]]===f && C.MOVE_AMT[m]!==2)),
+            budget:opt.drMax, drAxis, f, vars,
+            heur:(n,side)=>{ const s=side==='n'?gX(n):gY(n);
+              return drTab[S.coCoord(s,drAxis)*495+S.combCoord(s,drAxis)]; },
+            sides:opt.drNissBefore?['n','i']:['n'], nissDuring:opt.drNiss,
+            block1Cap:opt.block1Cap, limit:opt.maxDR,
+          });
+          for(const dr of drNodes){
+            const dnode=dr.node;
+            const st=stepInfo(rnode,dnode);
+            const tg=dr.trigger;
+            const dom=S.toDomino(gX(dnode), drAxis);
+            const sub=S.htrSubset(dom.cp);
+            rEntry.children.push({ kind:'DR', axis:drAxis, step:st, trigger:tg,
+              qt:sub.qt, subset:sub.name, htrE:S.htrBadEdges(dom.ep), htrC:sub.nc,
+              dom, base:st.total, nm:[...dnode.nm], im:[...dnode.im],
+              rzpStep:rEntry.step, eoStep:entry.step, eoAxis, finish:null, lb:null });
+          }
+          rEntry.children.sort((a,b)=>a.step.total-b.step.total||fmtStep(a.step).localeCompare(fmtStep(b.step)));
+          if(rEntry.children.length) entry.children.push(rEntry);
+        }
+        unit++; yield {done:unit, total:totalUnits};
+      }
+      entry.children.sort((a,b)=>a.step.total-b.step.total);
+    }
+  }
+  results.sort((a,b)=>a.step.total-b.step.total);
+  return results;
+}
+
+function collectDRs(results){
+  const a=[]; for(const e of results) for(const r of e.children) for(const d of r.children) a.push(d);
+  a.forEach(finishLB);
+  a.sort((x,y)=>(x.base+x.lb)-(y.base+y.lb));
+  return a;
+}
+function computeFinish(d, all, cap){
+  if(d.finish && (d.finishAll || !all)) return d.finish;
+  d.finishAll = !!all;
+  const r=S.solveFinish(d.dom, all?(cap||16):1);
+  const sols=r.sols.map(x=>S.fromDomino(x,d.axis));
+  const scored=sols.map(s=>{
+    const merged=reduceSeq(d.nm.concat(s).concat(C.invertSeq(d.im)));
+    return {sol:s, total:merged.length}; });
+  scored.sort((a,b)=>a.total-b.total);
+  d.finish={ len:r.len, sols:scored.map(x=>x.sol), totals:scored.map(x=>x.total),
+             total:scored.length?scored[0].total:-1,
+             cancel:scored.length? r.len-(scored[0].total-d.base):0 };
+  return d.finish;
+}
+function finishLB(d){ if(d.lb===null) d.lb=S.finishCoords(d.dom).lb; return d.lb; }
+
+// exact best over all found DRs, using the phase-2 pruning bound as a branch-and-bound filter.
+// returns { total, list:[{d, sol, total}] } with every solution attaining the minimum.
+function bestSolutions(results, cap, maxItems){
+  const it=bestSolutionsGen(results,cap,maxItems); let r=it.next();
+  while(!r.done) r=it.next();
+  return r.value;
+}
+function* bestSolutionsGen(results, cap, maxItems){
+  const all=[];
+  for(const e of results) for(const r of e.children) for(const d of r.children) all.push(d);
+  if(!all.length) return null;
+  all.forEach(d=>finishLB(d));
+  all.sort((a,b)=>(a.base+a.lb)-(b.base+b.lb));
+  let bestTotal=Infinity, pool=[], seen=new Set();
+  for(let ai=0; ai<all.length; ai++){
+    const d=all[ai];
+    if(d.base+d.lb-2 > bestTotal+1) break;   // the junction with the inverse side can save two
+    yield {done:ai, total:all.length};
+    const f=computeFinish(d, true, cap||16);
+    for(let i=0;i<f.sols.length;i++){
+      const t=f.totals[i];
+      if(t>bestTotal+1) continue;
+      const it={d, sol:f.sols[i], total:t};
+      const k=keyOf(it); if(seen.has(k)) continue; seen.add(k);
+      if(t<bestTotal) bestTotal=t;
+      if(pool.length<600) pool.push(it);
+    }
+  }
+  pool=pool.filter(x=>x.total<=bestTotal+1);
+  let list=pool.filter(x=>x.total===bestTotal);
+  const list1=pool.filter(x=>x.total===bestTotal+1);
+  if(!list.length) return null;
+  // shorter DR first, then fewer QT in the HTR subset, then shorter EO,
+  // then computation order (Array.sort is stable)
+  list.sort((a,b)=> (a.d.step.total-b.d.step.total)
+                 || (a.d.qt-b.d.qt)
+                 || (a.d.eoStep.total-b.d.eoStep.total));
+  const ord=(a,b)=> (a.d.step.total-b.d.step.total)||(a.d.qt-b.d.qt)||(a.d.eoStep.total-b.d.eoStep.total);
+  list1.sort(ord);
+  return {total:bestTotal, list:list.slice(0, maxItems||50), list1:list1.slice(0, maxItems||50)};
+}
+function keyOf(it){ return renderBestItem(it); }
+function renderBestItem(it){
+  const d=it.d, L=[];
+  L.push(`${fmtStep(d.eoStep)} // EO ${d.eoStep.total}`);
+  const mid={ n:reduceSeq(d.rzpStep.n.concat(d.step.n)), i:reduceSeq(d.rzpStep.i.concat(d.step.i)) };
+  L.push(`${fmtStep(mid)} // ${d.subset},${d.htrE}e ${d.step.total}`);
+  L.push(`${it.sol.join(' ')} // finish ${it.total}`);
+  return L.join('\n');
+}
+function renderBest(b, all){
+  if(!b) return '';
+  return (all? b.list : b.list.slice(0,1)).map(renderBestItem).join('\n\n');
+}
+
+return {TRIGGERS,triggerInfo,newStep,fmtStep,fmtCount,runEDH,runEDHGen,bestSolutionsGen,computeFinish,finishLB,bestSolutions,collectDRs,renderBest,renderBestItem,reduceSeq,AXK,drs,ars,variantsFor};
+})();
+
+
+
+// DR-family exhaustive search: coordinate tables + IDA* over all 18 moves, with NISS.
+const box={C,S,FE,P};
+
+const MOVES = C.MOVES, NM = MOVES.length;
+const FACE = MOVES.map(m => m[0]);
+const AXIS = MOVES.map(m => C.FACE_AXIS[m[0]]);
+const AMT  = MOVES.map(m => C.MOVE_AMT[m]);
+const OPP = {U:'D',D:'U',R:'L',L:'R',F:'B',B:'F'};
+const FACE_OF = m => m[0];
+const FIDX = {U:0,D:1,R:2,L:3,F:4,B:5};
+
+// ---- coordinates, per DR axis a ----
+// eo: orientation on the axis perpendicular to a that pairs with it (11 free bits)
+const eoRef = a => (a === 0 ? 2 : a === 1 ? 2 : 1);
+function eoIndex(s, a){ const r = eoRef(a); let v = 0;
+  for(let p = 0; p < 11; p++) v = v * 2 + s.eo[r][p]; return v; }
+
+// second EO coordinate: the other perpendicular axis, so both are tracked
+const eoRef2 = a => (a === 0 ? 1 : a === 1 ? 0 : 0);
+function eoIndex2(s, a){ const r = eoRef2(a); let v = 0;
+  for(let p = 0; p < 11; p++) v = v * 2 + s.eo[r][p]; return v; }
+
+const CACHE = {};
+function tables(a){
+  if(CACHE[a]) return CACHE[a];
+  const r = eoRef(a);
+  const eoT = MOVES.map(() => new Uint16Array(2048));
+  for(let i = 0; i < 2048; i++){
+    const s = C.initState(); let x = i, par = 0;
+    for(let p = 10; p >= 0; p--){ s.eo[r][p] = x & 1; par ^= x & 1; x >>= 1; }
+    s.eo[r][11] = par;
+    MOVES.forEach((m, k) => { eoT[k][i] = eoIndex(C.applyMove(s, m), a); });
+  }
+  const r2 = eoRef2(a);
+  const eoT2 = MOVES.map(() => new Uint16Array(2048));
+  for(let i = 0; i < 2048; i++){
+    const s = C.initState(); let x = i, par = 0;
+    for(let p = 10; p >= 0; p--){ s.eo[r2][p] = x & 1; par ^= x & 1; x >>= 1; }
+    s.eo[r2][11] = par;
+    MOVES.forEach((m, k) => { eoT2[k][i] = eoIndex2(C.applyMove(s, m), a); });
+  }
+  const coT = MOVES.map(m => S.coMoveTable(a)[m]);
+  const cbT = MOVES.map(m => S.cbMoveTable()[m]);
+  CACHE[a] = { eoT, eoT2, coT, cbT, r, r2 };
+  return CACHE[a];
+}
+
+// multi-goal BFS on a pair of coordinates
+function bfsPair(sizeA, sizeB, tA, tB, seeds){
+  const N = sizeA * sizeB, tab = new Uint8Array(N).fill(255);
+  const q = new Int32Array(N); let h = 0, t = 0;
+  for(const g of seeds){ if(tab[g] === 255){ tab[g] = 0; q[t++] = g; } }
+  while(h < t){ const x = q[h++], A = (x / sizeB) | 0, B = x % sizeB, nd = tab[x] + 1;
+    for(let k = 0; k < NM; k++){ const ns = tA[k][A] * sizeB + tB[k][B];
+      if(tab[ns] === 255){ tab[ns] = nd; q[t++] = ns; } } }
+  return tab;
+}
+
+// A pseudo DR is one RLUD-style quadruple away from a real DR.  In coordinates the whole
+// family collapses to just a couple of points, so it is an ordinary multi-goal BFS.
+const FACES3 = {0:['U','D'],1:['R','L'],2:['F','B']};
+function pseudoStates(a){
+  const out = [];
+  for(const p of [0,1,2]){ if(p === a) continue;
+    for(const x of [FACES3[p][0], FACES3[p][0]+"'"])
+    for(const y of [FACES3[p][1], FACES3[p][1]+"'"])
+    for(const z of [FACES3[a][0], FACES3[a][0]+"'"])
+    for(const w of [FACES3[a][1], FACES3[a][1]+"'"])
+      out.push(C.applySeq(C.initState(), C.invertSeq([x,y,z,w]))); }
+  return out;
+}
+function coordOf(st, a){
+  const r = eoRef(a); let v = 0;
+  for(let p = 0; p < 11; p++) v = v * 2 + st.eo[r][p];
+  return [v, S.coCoord(st, a), S.combCoord(st, a)];
+}
+// Pseudo DR on axis a: corners solved, slice edges home, and BOTH perpendicular axes
+// carry exactly eight flipped edges.  The eight-flip condition is a set of 495 EO
+// coordinates rather than a single value, so the goal is a product set.
+const FLIP8 = (() => {
+  const out = [];
+  for(let mask = 0; mask < 4096; mask++){
+    let n = 0; for(let i = 0; i < 12; i++) if(mask >> i & 1) n++;
+    if(n !== 8) continue;
+    let par = 0; for(let i = 0; i < 11; i++) if(mask >> i & 1) par ^= 1;
+    if(((mask >> 11) & 1) !== par) continue;
+    let v = 0; for(let p = 0; p < 11; p++) v = v * 2 + ((mask >> p) & 1);
+    out.push(v);
+  }
+  return out;
+})();
+// DR-Xs: X real slice moves away from a DR.  Applying inv(slice) to the DR goal through
+// the move tables gives the coordinate image directly, so each X is a small goal set.
+const SLICE_PAIRS = [["R","L'"],["R'","L"],["R2","L2"],["U","D'"],["U'","D"],["U2","D2"],
+                     ["F'","B"],["F","B'"],["F2","B2"]];
+function drXsGoal(a, k){
+  const { eoT, eoT2, coT, cbT } = tables(a);
+  const I = C.initState();
+  let cur = new Set([[eoIndex(I,a), eoIndex2(I,a), S.coCoord(I,a), S.combCoord(I,a)].join(',')]);
+  const step = set => {
+    const out = new Set();
+    for(const key of set){
+      const [e,f,c,b] = key.split(',').map(Number);
+      for(const sl of SLICE_PAIRS){
+        let e2=e, f2=f, c2=c, b2=b;
+        for(const m of C.invertSeq(sl)){ const i = MOVES.indexOf(m);
+          e2=eoT[i][e2]; f2=eoT2[i][f2]; c2=coT[i][c2]; b2=cbT[i][b2]; }
+        out.add([e2,f2,c2,b2].join(','));
+      }
+    }
+    return out;
+  };
+  for(let i = 0; i < k; i++) cur = step(cur);
+  return [...cur].map(x => x.split(',').map(Number));
+}
+
+// DR-0cXe: corners already oriented, X bad edges.  Both counts are functions of the CO
+// and slice-placement coordinates alone (verified over 200k samples), so the goal is an
+// exhaustive list of (co, comb) pairs and the EO coordinates are unconstrained.
+const COMB_LIST = (() => { const o = [];
+  for(let x=0;x<12;x++) for(let y=x+1;y<12;y++)
+    for(let z=y+1;z<12;z++) for(let w=z+1;w<12;w++) o.push([x,y,z,w]);
+  return o; })();
+// DR-0cXe: reached from a DR by one of these generators, then closed under the DR moves.
+// The generators come from 松木; the DRM label does not match the coordinate reading, so
+// the goal is defined by the closure rather than by counting bad pieces.
+const ZC_GEN = { 2: "R U2 F2 U2 R", 4: "R U2 D2 L", 8: "R U2 D2 F2 B2 R" };
+const ZC_CACHE = {};
+function zeroCGoal(a, edges){
+  const ck = a + '|' + edges;
+  if(ZC_CACHE[ck]) return ZC_CACHE[ck];
+  const dm = (() => { const q = FACES3[a], o = [];
+    for(const f of q) o.push(f, f + '2', f + "'");
+    for(const f of ['U','R','F','D','L','B']) if(!q.includes(f)) o.push(f + '2');
+    return o; })();
+  // express the generator in the frame of axis a by renaming through the reference frame
+  const gen = C.parseScramble(ZC_GEN[edges]);
+  const g0 = a === 0 ? gen : rotGen(gen, a);
+  // The generator turns one of the two other axes, so its state keeps the EO of the third
+  // one.  The same generator on the other axis (F U2 D2 B next to R U2 D2 L) is just as
+  // much this family, with the other EO; the closure under the DR moves never links the
+  // two, so both are seeded.  The coordinate (EO on eoRef(a), CO, slice placement) still
+  // tells them apart exactly: the other EO follows from it (b2 = b1 xor in-slice xor
+  // slice-piece).
+  const o = [0, 1, 2].filter(t => t !== a), sw = {};
+  for(const f of FACES3[o[0]]) sw[f] = FACES3[o[1]][FACES3[o[0]].indexOf(f)];
+  for(const f of FACES3[o[1]]) sw[f] = FACES3[o[0]][FACES3[o[1]].indexOf(f)];
+  const g1 = g0.map(m => (sw[m[0]] || m[0]) + m.slice(1));
+  const enc = st => coordOf(st, a).join(',');
+  const seen = new Map(), queue = [];
+  for(const g of [g0, g1]){ const st = C.applySeq(C.initState(), g);
+    if(!seen.has(enc(st))){ seen.set(enc(st), st); queue.push(st); } }
+  while(queue.length){
+    const st = queue.shift();
+    for(const m of dm){ const t = C.applyMove(st, m), k = enc(t);
+      if(!seen.has(k)){ seen.set(k, t); queue.push(t); } }
+  }
+  const out = [...seen.keys()].map(x => x.split(',').map(Number));
+  ZC_CACHE[ck] = out; return out;
+}
+// rename a UD-frame generator into the frame of axis a
+// rename a UD-frame generator into the frame of axis a by swapping the two face pairs
+function rotGen(seq, a){
+  const map = a === 1 ? {U:'R', D:'L', R:'U', L:'D', F:'F', B:'B'}
+                      : {U:'F', D:'B', F:'U', B:'D', R:'R', L:'L'};
+  return seq.map(m => map[m[0]] + m.slice(1));
+}
+
+// ---- DR-fe family, judged as a predicate ----
+// The corner and slice conditions pin (co, comb) to exactly one point per build face, so
+// the pruning table is a single-goal BFS on that pair.  The class is then decided from the
+// edge orientation, which the last move fixes - hence no need to enumerate eo goals.
+const ANCHOR = {};
+function anchors(a){
+  if(ANCHOR[a]) return ANCHOR[a];
+  const out = {};
+  for(let t = 0; t < 400000 && Object.keys(out).length < 3; t++){
+    let s = C.initState();
+    const L = 2 + ((Math.random() * 10) | 0);
+    for(let i = 0; i < L; i++) s = C.applyMove(s, MOVES[(Math.random() * NM) | 0]);
+    for(let b = 0; b < 3; b++){
+      if(out[b]) continue;
+      if(box.FE.coOnFace(s, a, b) && box.FE.sliceInFace(s, a, b))
+        out[b] = [S.coCoord(s, a), S.combCoord(s, a)];
+    }
+  }
+  ANCHOR[a] = out; return out;
+}
+// Pseudo DR on colour axis a (the definition 松木 gave): the four non-a-colour edges sit
+// in one layer L, every a-colour corner sticker points along L, and all eight a-colour
+// edges point away from L.  Verified NISS invariant over 2000 samples.
+function isPseudo(st, a){
+  for(let L = 0; L < 3; L++){
+    let sl = 0;
+    for(const p of C.SLICE[L]) if(C.IN_SLICE[a][st.ep[p]]) sl++;
+    if(sl !== 4) continue;
+    let good = 0;
+    for(let p = 0; p < 8; p++){
+      const j = (C.IDX[a][st.cp[p]] + st.co[p]) % 3;
+      if(C.SLOT_AXES[p][j] === L) good++;
+    }
+    if(good !== 8) continue;
+    if(box.FE.feCount(st, a, L) !== 8) continue;
+    // the four slice edges must agree: all flipped or none, on both perpendicular axes
+    let uniform = true;
+    for(const x of [0, 1, 2]){
+      if(x === L) continue;
+      let on = 0, tot = 0;
+      for(const p of C.SLICE[L]){ tot++; if(st.eo[x][p]) on++; }
+      if(on !== 0 && on !== tot){ uniform = false; break; }
+    }
+    if(uniform) return L;
+  }
+  return -1;
+}
+
+// class of a state, read on colour axis a
+function feClass(st, a){
+  for(let b = 0; b < 3; b++){
+    if(!box.FE.coOnFace(st, a, b) || !box.FE.sliceInFace(st, a, b)) continue;
+    for(let e = 0; e < 3; e++){
+      if(e === a) continue;
+      if(!box.FE.isDRfe(st, a, b, e)) continue;
+      return box.FE.xsType(st, a, b);
+    }
+  }
+  return null;
+}
+
+// Pseudo DR: the four non-colour edges sit in one layer L, the colour-axis corner
+// stickers all point along L, the eight colour edges point away from L, and the slice
+// edges are unflipped on the reference axis (L itself when L is the colour axis, the
+// third axis otherwise).  Closing each layer's generator under the moves that preserve it
+// - quarter turns on L plus every half turn - collapses the whole family to three
+// coordinates, matching the predicate on 200k random states.
+const PSEUDO_GEN = { 0: "R L F B R L", 1: "R L U D", 2: "F B U D" };
+const PSEUDO_CACHE = {};
+function pseudoGoal(a){
+  if(PSEUDO_CACHE[a]) return PSEUDO_CACHE[a];
+  const out = new Set();
+  for(const L of [0, 1, 2]){
+    const faces = FACES3[L], mv0 = [];
+    for(const f of faces) mv0.push(f, f + '2', f + "'");
+    for(const f of ['U','R','F','D','L','B']) if(!faces.includes(f)) mv0.push(f + '2');
+    // the preserving group has to be rotated along with the generator, otherwise the
+    // closure runs in the wrong frame and blows up
+    const mv = a === 0 ? mv0 : mv0.map(m => rotGen([m], a)[0]);
+    const gen = C.parseScramble(PSEUDO_GEN[L]);
+    const st = C.applySeq(C.initState(), a === 0 ? gen : rotGen(gen, a));
+    const enc = x => coordOf(x, a).join(',');
+    const seen = new Set([enc(st)]), queue = [st];
+    out.add(enc(st));
+    while(queue.length){
+      const cur = queue.shift();
+      for(const m of mv){ const t = C.applyMove(cur, m), k = enc(t);
+        if(!seen.has(k)){ seen.add(k); out.add(k); queue.push(t); } }
+    }
+  }
+  PSEUDO_CACHE[a] = [...out].map(x => x.split(',').map(Number));
+  return PSEUDO_CACHE[a];
+}
+function pseudoSeeds(a){
+  const out = new Set();
+  const r = eoRef(a);
+  const enc = st => { let v = 0; for(let p = 0; p < 11; p++) v = v * 2 + st.eo[r][p];
+    return [v, S.coCoord(st, a), S.combCoord(st, a)]; };
+  for(const p of [0,1,2]){ if(p === a) continue;
+    for(const x of [FACES3[p][0], FACES3[p][0]+"'"])
+    for(const y of [FACES3[p][1], FACES3[p][1]+"'"])
+    for(const z of [FACES3[a][0], FACES3[a][0]+"'"])
+    for(const w of [FACES3[a][1], FACES3[a][1]+"'"]){
+      const st = C.applySeq(C.initState(), C.invertSeq([x,y,z,w]));
+      out.add(enc(st).join(',')); } }
+  return [...out].map(k => k.split(',').map(Number));
+}
+
+// goal = 'DR' (everything solved), 'CO' (CO + slice solved, eo free), 'pseudo'
+const PT = {};
+// The tables depend only on the axis and the goal - the side a scan starts from does not
+// change them - so one copy serves both sides.
+function prune(a, goal, side){
+  const key = a + '|' + goal;
+  if(PT[key]) return PT[key];
+  // DR-1s, DR-2s and DR-3s share their tables (the same corner/slice anchors; the class
+  // is told apart by feClass at emission), so they are built once and only `want` differs
+  if(goal === 'fe2s' || goal === 'fe3s'){
+    const b = prune(a, 'fe1s');
+    return (PT[key] = { ...b, kind: goal, want: goal === 'fe2s' ? 'DR-2s' : 'DR-3s' });
+  }
+  const { eoT, coT, cbT } = tables(a);
+  const I = C.initState();
+  const e0 = eoIndex(I, a), c0 = S.coCoord(I, a), b0 = S.combCoord(I, a);
+  let s1, s2, s3;
+  if(goal === 'DR'){
+    s1 = [e0 * 2187 + c0]; s2 = [e0 * 495 + b0]; s3 = [c0 * 495 + b0];
+  } else if(goal === 'pseudo'){
+    const gs = pseudoGoal(a);
+    s1 = gs.map(([e,c]) => e * 2187 + c);
+    s2 = gs.map(([e,,b]) => e * 495 + b);
+    s3 = gs.map(([,c,b]) => c * 495 + b);
+  } else if(goal.startsWith('0c')){
+    const gs = zeroCGoal(a, +goal.slice(2, -1));
+    s1 = gs.map(([e,c]) => e * 2187 + c);
+    s2 = gs.map(([e,,b]) => e * 495 + b);
+    s3 = gs.map(([,c,b]) => c * 495 + b);
+  } else if(goal === 'fe1s' || goal === 'fe2s' || goal === 'fe3s'){
+    // corners and slice pin (co, comb) to one point per build face; the class itself is
+    // decided from the edge orientation by feClass at emission time
+    const an = anchors(a);
+    s1 = []; s2 = []; s3 = [];
+    for(const b of Object.keys(an)){
+      const [cc, bb] = an[b];
+      s3.push(cc * 495 + bb);
+      for(let e = 0; e < 2048; e++){ s1.push(e * 2187 + cc); s2.push(e * 495 + bb); }
+    }
+  } else if(goal.startsWith('dr') && goal.endsWith('s')){
+    const gs = drXsGoal(a, +goal.slice(2, -1));
+    s1 = gs.map(([e,,c]) => e * 2187 + c);
+    s2 = gs.map(([e,,,b]) => e * 495 + b);
+    s3 = gs.map(([,,c,b]) => c * 495 + b);
+  } else {                                    // CO and slice solved, eo unconstrained
+    s1 = []; for(let e = 0; e < 2048; e++) s1.push(e * 2187 + c0);
+    s2 = []; for(let e = 0; e < 2048; e++) s2.push(e * 495 + b0);
+    s3 = [c0 * 495 + b0];
+  }
+  const goals = new Set();
+  let flipSet = null;
+  if(goal === 'DR') goals.add(e0 + ',' + c0 + ',' + b0);
+  else if(goal === 'pseudo')
+    for(const g of pseudoGoal(a)) goals.add(g.join(','));
+  else if(goal.startsWith('dr') && goal.endsWith('s'))
+    for(const g of drXsGoal(a, +goal.slice(2, -1))) goals.add(g.join(','));
+  else if(goal.startsWith('0c'))
+    for(const g of zeroCGoal(a, +goal.slice(2, -1))) goals.add(g.join(','));
+  const p = { p1: bfsPair(2048, 2187, eoT, coT, s1),
+              p2: bfsPair(2048, 495,  eoT, cbT, s2),
+              p3: bfsPair(2187, 495,  coT, cbT, s3),
+              goals, flipSet, co0: c0, cb0: b0, kind: goal,
+              want: goal === 'fe1s' ? 'DR-1s' : goal === 'fe2s' ? 'DR-2s'
+                  : goal === 'fe3s' ? 'DR-3s' : null,
+              exact: goals.size > 0 };
+  PT[key] = p; return p;
+}
+const atGoal = (p, e, c, b, e2) => {
+  if(p.kind === 'pseudo') return p.goals.has(e + ',' + c + ',' + b);
+  if(p.kind === 'DR') return p.goals.has(e + ',' + c + ',' + b);
+  if(p.kind.startsWith('0c')) return p.goals.has(e + ',' + c + ',' + b);
+  if(p.kind.startsWith('fe')) return true;      // feClass decides at emission
+  return p.goals.has(e + ',' + e2 + ',' + c + ',' + b);
+};
+const hOf = p => (e, c, b) => {
+  const x = p.p1[e * 2187 + c], y = p.p2[e * 495 + b], z = p.p3[c * 495 + b];
+  return x > y ? (x > z ? x : z) : (y > z ? y : z);
+};
+
+// HTR subset is decided by the corner permutation alone, read in the frame where the
+// colour-axis stickers all point one way.  For a genuine DR that frame is the DR axis and
+// the answer matches the domino conversion exactly (checked on 279 results); for the other
+// families the corner frame is what matters, so no domino conversion is involved.
+function coFace(st, d){
+  for(let b = 0; b < 3; b++){
+    let n = 0;
+    for(let p = 0; p < 8; p++){
+      const j = (C.IDX[d][st.cp[p]] + st.co[p]) % 3;
+      if(C.SLOT_AXES[p][j] === b) n++;
+    }
+    if(n === 8) return b;
+  }
+  return -1;
+}
+function htrOf(st, d){
+  // The other DR families keep their corners oriented too, but not always with the colour
+  // of the search axis (a DR-Xs built on another face, a pseudo DR), so every colour is
+  // tried.  Their corner subset is the one of the DR they lead to: a slice fix, the
+  // DR-0cXe generators and the pseudo DR quadruples all leave htrSubset unchanged (checked
+  // on 2000 random states each, every way back to a DR giving the same subset).
+  let b = coFace(st, d), col = d;
+  for(let t = 0; b < 0 && t < 3; t++) if(t !== d){ b = coFace(st, t); col = t; }
+  if(b < 0) return null;
+  const sub = box.S.htrSubset(st.cp);
+  // bad edges, counted in the same frame: the two slices other than b must keep their own
+  // orbit, while pieces belonging to b's slice play the role of the E layer and are exempt
+  const orb = new Int8Array(12);
+  const other = [0, 1, 2].filter(x => x !== b);
+  for(const p of C.SLICE[other[0]]) orb[p] = 1;
+  for(const p of C.SLICE[other[1]]) orb[p] = 2;
+  let e = 0;
+  for(let p = 0; p < 12; p++){ if(orb[p] === 0) continue; if(orb[st.ep[p]] !== orb[p]) e++; }
+  // Fold the edge count the way the notation reads it.  A state with 6 or 8 bad corners
+  // is read after a U D' as 2c / 0c, and that same U D' turns e bad edges into 8-e.
+  // With 4 bad corners (4a / 4b) a 6e or 8e is read as 2e / 0e.  The raw corner count is
+  // the number of corners misoriented on either axis perpendicular to the DR axis.
+  const rawC = C.badCorners(st, (d + 1) % 3);
+  if(rawC === 6 || rawC === 8 || (rawC === 4 && e >= 6)) e = 8 - e;
+  return { face: b, color: col, name: sub.name, edges: e, qt: sub.qt, nc: sub.nc };
+}
+
+// ---- search ----
+// Last-move rule: only a quarter turn off the goal's "solved face" can complete the step,
+// because every other move provably keeps the goal condition (verified numerically).
+// For DR that face is the DR axis; for the CO-family goals it is the face CO is solved on.
+// Both the final move of a side and the move just before a NISS switch must be a
+// CLOCKWISE quarter turn off the DR axis.  X and X' reach the same goal here, so the
+// counter-clockwise twin is redundant; refusing to even branch on it also prunes the
+// search rather than just de-duplicating the output.
+const canEnd = (a, k) => AXIS[k] !== a && AMT[k] === 1;
+// A pseudo DR (colour a, layer L) is kept by quarter turns on axis L and by half turns,
+// not by quarter turns on axis a - so its last move is a clockwise quarter turn off axis L,
+// which may well be on axis a.  (Judging it by canEnd dropped every pseudo DR whose last
+// move was on the colour axis.)
+// A DR-Xs (colour a, build face b) is kept by quarter turns on axis b and half turns, so
+// its last move is a clockwise quarter turn off axis b - on another face that may be a
+// quarter turn on the colour axis itself.  (canEnd dropped those and let the b-axis
+// spellings through instead.)  The move before a NISS switch is a premove of the final
+// frame, kept by quarter turns on the colour axis, so canEnd stays right for it.
+const feBuild = (node, a) => { for(let b = 0; b < 3; b++) if(box.FE.coOnFace(node, a, b)) return b; return a; };
+const endOK = (p, a, k, node) =>
+  p.kind === 'pseudo' ? AMT[k] === 1 && AXIS[k] !== isPseudo(node, a)
+  : p.kind && p.kind.startsWith('fe') ? AMT[k] === 1 && AXIS[k] !== feBuild(node, a)
+  : canEnd(a, k);
+
+// ---- corner-permutation gate ------------------------------------------------------
+// An HTR subset depends on nothing but the corner permutation, so a BFS over all 40320
+// corner permutations gives, for any node, the fewest moves that can still land on a
+// permutation in the wanted set.  A node whose distance exceeds the moves left cannot
+// produce an accepted DR, so its whole subtree goes.  This is only used for the passes
+// BEYOND the ordinary depth: the exhaustive search up to the slider is left untouched.
+const CPF = [5040, 720, 120, 24, 6, 2, 1, 1];
+function cpIndex(p){
+  let r = 0;
+  for(let i = 0; i < 8; i++){
+    let c = 0;
+    for(let j = i + 1; j < 8; j++) if(p[j] < p[i]) c++;
+    r += c * CPF[i];
+  }
+  return r;
+}
+function cpFromIndex(k){
+  const av = [0,1,2,3,4,5,6,7], p = [];
+  for(let i = 0; i < 8; i++){ const q = Math.floor(k / CPF[i]); k %= CPF[i];
+    p.push(av[q]); av.splice(q, 1); }
+  return p;
+}
+let CPMOVE = null, CPNAME = null;
+function cpMoveTable(){
+  if(CPMOVE) return CPMOVE;
+  const base = C.initState();
+  const mp = MOVES.map(m => Array.from(C.applyMove(base, m).cp));
+  const t = new Int32Array(40320 * NM), q = new Array(8);
+  for(let k = 0; k < 40320; k++){
+    const p = cpFromIndex(k);
+    for(let m = 0; m < NM; m++){
+      for(let i = 0; i < 8; i++) q[i] = p[mp[m][i]];
+      t[k * NM + m] = cpIndex(q);
+    }
+  }
+  return (CPMOVE = t);
+}
+function cpNames(){
+  if(CPNAME) return CPNAME;
+  const a = new Array(40320);
+  for(let k = 0; k < 40320; k++) a[k] = S.htrSubset(Int8Array.from(cpFromIndex(k))).name;
+  return (CPNAME = a);
+}
+const CPDIST = {};
+// want: list of HTR subset names that may still be accepted
+function cpGate(want){
+  const key = [...want].sort().join(',');
+  if(CPDIST[key]) return CPDIST[key];
+  const t = cpMoveTable(), nm = cpNames(), set = new Set(want);
+  const d = new Int8Array(40320).fill(99);
+  let q = [];
+  for(let k = 0; k < 40320; k++) if(set.has(nm[k])){ d[k] = 0; q.push(k); }
+  for(let lev = 0; q.length; lev++){
+    const nq = [];
+    for(const k of q) for(let m = 0; m < NM; m++){
+      const n = t[k * NM + m];
+      if(d[n] === 99){ d[n] = lev + 1; nq.push(n); }
+    }
+    q = nq;
+  }
+  return (CPDIST[key] = d);
+}
+
+// A readable EO->RZP->DR solution has an EO on one of the two perpendicular axes finished
+// inside the EO limit, and an EO-preserving trigger leaves it finished to the end.  So in
+// a deep pass we may demand that one of the two EO coordinates be zero from that depth on.
+// The printed EO count can sit below the depth where the coordinate clears (a same-axis
+// half turn is pushed out of the stage), so the gate depth carries a slack of 2.
+// This gate is for the EO->RZP->DR reading only: wrong-axis and EO-free solutions have
+// their own, tighter structure and are not looked for in the gated pass.
+const EO_SLACK = 2;
+// The move rules look at what came just before, so a scan that continues a sequence has
+// to be told how that sequence ended - otherwise it can emit R after R, or reopen an axis
+// block, and produce spellings the exhaustive pass would never write.
+function seedOf(seq){
+  if(!seq || !seq.length) return null;
+  const lf = seq[seq.length - 1][0], lax = C.FACE_AXIS[lf];
+  let used = 0;
+  for(let i = seq.length - 1; i >= 0 && C.FACE_AXIS[seq[i][0]] === lax; i--)
+    used |= 1 << FIDX[seq[i][0]];
+  return { lf, lax, used, last: seq[seq.length - 1] };
+}
+// ---- progress ----------------------------------------------------------------------
+// A search reports how far it has got as a fraction of the whole job.  Each stage is
+// given its share of the bar (prIn), and inside a stage the fraction comes from the
+// first two levels of the search tree that have been walked (18 x 18 steps), so the
+// bar moves steadily rather than once per axis.
+let PR_FN = null, PR_B = 0, PR_S = 1;
+function prSet(f){ if(PR_FN) PR_FN(PR_B + PR_S * (f < 0 ? 0 : f > 1 ? 1 : f)); }
+function prIn(b, s, fn){
+  const ob = PR_B, os = PR_S;
+  PR_B = ob + os * b; PR_S = os * s;
+  try{ return fn(); } finally{ PR_B = ob; PR_S = os; }
+}
+// fraction of a tree walked, from the move index at depth 0 and depth 1
+const prTree = (pk, depth, k) => depth === 0 ? (k + 1) / NM : (pk[0] + (k + 1) / NM) / NM;
+function prThrottle(fn){
+  let last = -1, lt = 0;
+  return f => { const t = Date.now();
+    if(f >= 1 || (f - last >= 0.002 && t - lt >= 60)){ last = f; lt = t; fn(f); } };
+}
+function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
+  const st0 = st;
+  const pk = [0, 0];
+  const { eoT, eoT2, coT, cbT } = tables(a);
+  const h = hOf(p);
+  const e0 = eoIndex(st, a), f0 = eoIndex2(st, a),
+        c0 = S.coCoord(st, a), b0 = S.combCoord(st, a);
+  const cpT = gate ? cpMoveTable() : null;
+  const g0 = gate ? cpIndex(st.cp) : 0;
+  const eoD = eoG ? eoG.lim + EO_SLACK - (eoG.off || 0) : -1;
+  const path = [];
+  const dfs = (e, f, c, b, g, rem, lf, lax, used) => {
+    if(rem === 0) return;
+    if(h(e, c, b) > rem) return;
+    if(gate && gate[g] > rem) return;
+    if(eoD >= 0 && path.length > eoD && e !== 0 && f !== 0) return;
+    for(let k = 0; k < NM; k++){
+      const fc = FACE[k];
+      if(fc === lf) continue;
+      if(OPP[lf] === fc && fc > lf) continue;
+      // A quarter turn on the banned axis would undo the stage this scan continues from,
+      // which also makes the staged decomposition unique: the root IS that last quarter
+      // turn, so no later one may appear.
+      if(ban != null && AMT[k] !== 2
+         && (Array.isArray(ban) ? ban.includes(AXIS[k]) : (ban >= 0 && AXIS[k] === ban))) continue;
+      // Each axis is turned as one contiguous block: <X><Y> and then neither X nor Y
+      // again, since such a move merges into the block that just ended.  `used` records
+      // the faces already turned in the current block and resets when the axis changes.
+      if(AXIS[k] === lax && (used & (1 << FIDX[fc]))) continue;
+      const ne = eoT[k][e], nf = eoT2[k][f], nc = coT[k][c], nb = cbT[k][b];
+      const ng = gate ? cpT[g * NM + k] : 0;
+      path.push(MOVES[k]);
+      // Reaching the target prunes the whole subtree, whether or not this particular node
+      // is emitted: the clockwise-ending rule hides X' but X' is just as much a hit, so
+      // judging termination by emission alone would let its extensions through.
+      let reached = false;
+      if(h(ne, nc, nb) === 0 && atGoal(p, ne, nc, nb, nf)){
+        const node = C.applySeq(st0, path);
+        const ok = !p.want || feClass(node, a) === p.want;
+        if(ok){
+          reached = true;
+          const n = path.length;
+          // Opposite faces commute, but the move order above writes such a pair one way only
+          // (R L, never L R), so a hit ending on R L is no duplicate - dropping it lost every
+          // solution ending on an opposite-face pair.  Only a half turn before the final
+          // move is redundant: it commutes to the end, where it keeps the target.
+          const dup = n >= 2 && OPP[path[n-2][0]] === fc && AMT[MOVES.indexOf(path[n-2])] === 2;
+          // with a gate on, only a DR whose corners sit in the wanted set is emitted
+          if(endOK(p, a, k, node) && !dup && (!gate || gate[ng] === 0))
+            onHit(path.slice(), ne, nc, nb, node);
+        }
+      }
+      if(pr && path.length <= 2) pk[path.length - 1] = k;
+      if(!reached) dfs(ne, nf, nc, nb, ng, rem - 1, fc, AXIS[k],
+            AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
+      path.pop();
+      if(pr && path.length <= 1) prSet(prTree(pk, path.length, k));
+    }
+  };
+  // One depth-first pass to maxLen finds every hit once; iterative deepening would walk
+  // the shallow levels again for each length and re-emit their hits.
+  const sd = seed || { lf:'', lax:-1, used:0 };
+  dfs(e0, f0, c0, b0, g0, maxLen, sd.lf, sd.lax, sd.used);
+  if(pr) prSet(1);
+}
+function eoIndexOf(s, a){ return eoIndex(s, a); }
+
+
+function scanFrom(st, a, p, maxLen, onHit, gate, eoG, seed, ban){
+  const st0 = st;
+  const { eoT, eoT2, coT, cbT } = tables(a);
+  const h = hOf(p);
+  const e0 = eoIndex(st, a), f0 = eoIndex2(st, a),
+        c0 = S.coCoord(st, a), b0 = S.combCoord(st, a);
+  const cpT = gate ? cpMoveTable() : null;
+  const g0 = gate ? cpIndex(st.cp) : 0;
+  const eoD = eoG ? eoG.lim + EO_SLACK - (eoG.off || 0) : -1;
+  const path = [];
+  const dfs = (e, f, c, b, g, rem, lf, lax, used) => {
+    if(rem === 0) return;
+    if(h(e, c, b) > rem) return;
+    if(gate && gate[g] > rem) return;
+    if(eoD >= 0 && path.length > eoD && e !== 0 && f !== 0) return;
+    for(let k = 0; k < NM; k++){
+      const fc = FACE[k];
+      if(fc === lf) continue;
+      if(OPP[lf] === fc && fc > lf) continue;
+      // A quarter turn on the banned axis would undo the stage this scan continues from,
+      // which also makes the staged decomposition unique: the root IS that last quarter
+      // turn, so no later one may appear.
+      if(ban != null && AMT[k] !== 2
+         && (Array.isArray(ban) ? ban.includes(AXIS[k]) : (ban >= 0 && AXIS[k] === ban))) continue;
+      // Each axis is turned as one contiguous block: <X><Y> and then neither X nor Y
+      // again, since such a move merges into the block that just ended.  `used` records
+      // the faces already turned in the current block and resets when the axis changes.
+      if(AXIS[k] === lax && (used & (1 << FIDX[fc]))) continue;
+      const ne = eoT[k][e], nf = eoT2[k][f], nc = coT[k][c], nb = cbT[k][b];
+      const ng = gate ? cpT[g * NM + k] : 0;
+      path.push(MOVES[k]);
+      // Reaching the target prunes the whole subtree, whether or not this particular node
+      // is emitted: the clockwise-ending rule hides X' but X' is just as much a hit, so
+      // judging termination by emission alone would let its extensions through.
+      let reached = false;
+      if(h(ne, nc, nb) === 0 && atGoal(p, ne, nc, nb, nf)){
+        const node = C.applySeq(st0, path);
+        const ok = !p.want || feClass(node, a) === p.want;
+        if(ok){
+          reached = true;
+          const n = path.length;
+          // Opposite faces commute, but the move order above writes such a pair one way only
+          // (R L, never L R), so a hit ending on R L is no duplicate - dropping it lost every
+          // solution ending on an opposite-face pair.  Only a half turn before the final
+          // move is redundant: it commutes to the end, where it keeps the target.
+          const dup = n >= 2 && OPP[path[n-2][0]] === fc && AMT[MOVES.indexOf(path[n-2])] === 2;
+          if(endOK(p, a, k, node) && !dup && (!gate || gate[ng] === 0))
+            onHit(path.slice(), ne, nc, nb, node);
+        }
+      }
+      if(!reached) dfs(ne, nf, nc, nb, ng, rem - 1, fc, AXIS[k],
+            AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
+      path.pop();
+    }
+  };
+  // One depth-first pass to maxLen finds every hit once; iterative deepening would walk
+  // the shallow levels again for each length and re-emit their hits.
+  const sd = seed || { lf:'', lax:-1, used:0 };
+  dfs(e0, f0, c0, b0, g0, maxLen, sd.lf, sd.lax, sd.used);
+}
+
+// Split-NISS.  Switching replaces the state with its inverse and continues, exactly as
+// nissy's dfs_niss does.  Writing A on one side then B on the other leaves the state
+// inv(A)·B, whose inverse is inv(B)·A - so the written solution is  B-side ++ inv(A-side),
+// i.e. the side searched *after* the switch comes first.
+// preMax caps the prefix (the side written before the switch).  Every NISS solution is
+// found by both directions of the switch, so the X-side scan only takes prefixes up to
+// half the length and the Xi-side scan only strictly shorter ones; together they still
+// cover every split exactly once, and the long-prefix trees are never walked.
+function scanSwitch(X, a, p, pOther, maxLen, onHit, gate, eoG, seed, ban, seedOther, preMax, pr){
+  const pk = [0, 0];
+  const h = hOf(pOther);
+  const hs = s => h(eoIndex(s, a), S.coCoord(s, a), S.combCoord(s, a));
+  const pre = [];
+  const cap = Math.min(maxLen - 1, preMax != null ? preMax : Infinity);
+  const rec = (st, used, lf, lax, mask) => {
+    // the flipped state is only needed where a switch can happen (or for the EO gate),
+    // so it is built on demand
+    let flipped = null;
+    const flip = () => flipped || (flipped = S.invert(st));
+    // the move just before the switch may be the last move of the sequence this scan is
+    // continuing, in which case it comes from the seed rather than from `pre`
+    const lastMv = used > 0 ? pre[pre.length - 1] : (seed && seed.last);
+    if(lastMv){
+      const k = MOVES.indexOf(lastMv);
+      // the layer is only known at the end, so a pseudo DR may switch after any clockwise
+      // quarter turn; emit() then drops the ones whose switch move keeps the pseudo DR
+      const pn = used > 0 ? pre.length : 0;
+      const halfBefore = pn >= 2 && OPP[pre[pn - 2][0]] === lastMv[0] && AMT[MOVES.indexOf(pre[pn - 2])] === 2;
+      if((pOther.kind === 'pseudo' ? AMT[k] === 1 : canEnd(a, k)) && !halfBefore){
+        const rest = maxLen - used;
+        // the prefix lives on the inverse side, the post-switch moves on the normal side:
+        // inv(node) = inv(post) . X . pre,  i.e. the written solution is post ++ inv(pre)
+        if(rest > 0 && hs(flip()) <= rest)
+          scanFrom(flip(), a, pOther, rest,
+            (post, e2, c2, b2, node) => onHit(post, pre.slice(), [e2,c2,b2], node), gate,
+            eoG && { lim: eoG.lim, off: used }, seedOther, ban);
+      }
+    }
+    if(used >= cap) return;
+    // With a prefix cap there is no distance test on the prefix itself: a longer prefix
+    // changes the flipped state from the front, which no table bounds, so that cut lost
+    // solutions (checked against an unpruned search); the cap keeps the tree small and
+    // the inner scan, which only appends moves, prunes exactly as before.  Without a cap
+    // (the non-DR families) the old heuristic cut is kept, as the walk would be too big.
+    if(preMax == null){
+      if(hs(flip()) > maxLen - used) return;
+      if(gate && gate[cpIndex(flip().cp)] > maxLen - used) return;
+    }
+    // the EO is cumulative over both sides, so the prefix alone must not outrun it
+    if(eoG && used > eoG.lim + EO_SLACK
+       && eoIndex(flip(), a) !== 0 && eoIndex2(flip(), a) !== 0) return;
+    // a child on the last prefix level is only visited to switch there, which needs a
+    // clockwise quarter turn off the DR axis as its last move
+    const leaf = preMax != null && used + 1 >= cap;
+    for(let k = 0; k < NM; k++){
+      if(leaf && !(pOther.kind === 'pseudo' ? AMT[k] === 1 : canEnd(a, k))) continue;
+      const f = FACE[k];
+      if(lf && f === lf) continue;
+      if(lf && OPP[lf] === f && f > lf) continue;
+      if(ban != null && AMT[k] !== 2
+         && (Array.isArray(ban) ? ban.includes(AXIS[k]) : (ban >= 0 && AXIS[k] === ban))) continue;
+      // same axis-block rule as the ordinary scan, so the prefix cannot contain a
+      // reducible run such as R L' R
+      if(AXIS[k] === lax && (mask & (1 << FIDX[f]))) continue;
+      pre.push(MOVES[k]);
+      if(pr && used <= 1) pk[used] = k;
+      rec(C.applyMove(st, MOVES[k]), used + 1, f, AXIS[k],
+          AXIS[k] === lax ? (mask | (1 << FIDX[f])) : (1 << FIDX[f]));
+      pre.pop();
+      if(pr && used <= 1) prSet(prTree(pk, used, k));
+    }
+  };
+  const sd = seed || { lf:'', lax:-1, used:0 };
+  rec(X, 0, sd.lf, sd.lax, sd.used);
+  if(pr) prSet(1);
+}
+
+// The state a result leaves in the normal frame: inv(im) . X . nm, i.e. the scramble
+// with the inverse moves as premoves followed by the normal moves.  The node a scan
+// stores is this state or its inverse, depending on which side the scan started from,
+// and an HTR subset is not NISS invariant (4a3 <-> 4b3, 4a4 <-> 4b4, edge counts too), so
+// the label is always read from this frame - the same one the RZP class is read from.
+function frameNode(X, nm, im){
+  return S.compose(S.invert(C.applySeq(C.initState(), im)), C.applySeq(X, nm));
+}
+// the corner gate runs on whichever frame a scan is in, so it has to accept both
+// members of a pair that inversion swaps
+const NISS_SWAP = { '4a3':'4b3', '4b3':'4a3', '4a4':'4b4', '4b4':'4a4' };
+const nissClosed = want => [...new Set(want.flatMap(n => NISS_SWAP[n] ? [n, NISS_SWAP[n]] : [n]))];
+
+// full search over the three axes, both sides, and a single NISS switch
+function search(scrStr, opt){
+  const o = Object.assign({ max: 12, goal: 'DR', axes: [0,1,2], niss: true }, opt || {});
+  const X = C.applySeq(C.initState(), C.parseScramble(scrStr));
+  const Xi = S.invert(X);
+  const out = [], seen = new Set();
+  const emit = (nm, im, a, cd, src, node) => {
+    const key = a + '|' + nm.join(' ') + '|' + im.join(' ');
+    if(seen.has(key)) return;
+    // pseudo DR: neither side may end on a move that keeps it, or the solution is a longer
+    // spelling of one that stops a move earlier.  Read on the normal-frame state (colour
+    // ac, layer Lc): a normal move keeps it if it is a quarter turn on axis Lc, an inverse
+    // move (a premove) if it is a quarter turn on axis ac.  Each side ends clockwise.
+    if(o.goal === 'pseudo'){
+      const z = frameNode(X, nm, im);
+      let ac = -1, Lc = -1;
+      for(const t of [0, 1, 2]){ const v = isPseudo(z, t); if(v >= 0){ ac = t; Lc = v; break; } }
+      if(ac < 0) return;
+      const bad = (sq, keep) => {
+        if(!sq.length) return false;
+        const m = sq[sq.length - 1];
+        return C.MOVE_AMT[m] !== 1 || C.FACE_AXIS[m[0]] === keep;
+      };
+      if(bad(nm, Lc) || bad(im, ac)) return;
+    }
+    seen.add(key);
+    const htr = node ? htrOf(frameNode(X, nm, im), a) : null;
+    // side: 'n' and 'i' are single-sided solves, 'niss' uses both
+    const side = nm.length && im.length ? 'niss' : (im.length ? 'i' : 'n');
+    // the edge count belongs to a real DR; the other families get the corner subset only
+    const isDRg = o.goal === 'DR';
+    out.push({ axis: a, nm, im, len: nm.length + im.length, cd, src, node, side,
+               htr: htr && (isDRg ? htr.name + ',' + htr.edges + 'e' : htr.name),
+               subset: htr && htr.name, htrE: htr && isDRg ? htr.edges : null,
+               coFace: htr && htr.face, coColor: htr && htr.color });
+  };
+  const gate = o.want && o.want.length ? cpGate(nissClosed(o.want)) : null;
+  const eoG = o.eoGate != null ? { lim: o.eoGate, off: 0 } : null;
+  // shares of one axis: the two one-sided scans are cheap, the NISS switches are not
+  const SH = o.niss ? [[0, .08], [.08, .08], [.16, .44], [.6, .4]] : [[0, .5], [.5, .5]];
+  o.axes.forEach((a, ai) => prIn(ai / o.axes.length, 1 / o.axes.length, () => {
+    const p  = prune(a, o.goal, 'n');
+    const pi = prune(a, o.goal, 'i');
+    prIn(SH[0][0], SH[0][1], () => scanSide(X,  a, p,  o.max,
+      (sq,_e,_c,_b,nd) => emit(sq, [], a, null, 'X',  nd), gate, eoG, null, null, true));
+    prIn(SH[1][0], SH[1][1], () => scanSide(Xi, a, pi, o.max,
+      (sq,_e,_c,_b,nd) => emit([], sq, a, null, 'Xi', nd), gate, eoG, null, null, true));
+    if(o.niss){
+      // canonical NISS reading: state = inv(im) . X . nm  (premoves, scramble, normal moves)
+      // A switch started from X puts its prefix on the inverse side; started from Xi it is
+      // the mirror image.  Recording the base state each node was reached from removes any
+      // need to rebuild the composition later.
+      // A genuine DR is the same whichever side it is read from, so each split is found
+      // by one direction only (prefix caps), with no cut on the prefix.  DR-1s / 2s / 3s
+      // (typed by FE.xsType) and pseudo DR are inverse-closed too (colour and build face,
+      // or colour and layer, swap places), and so is DR-0cXe (checked on 9000 states), so
+      // they split the same way: the old prefix cut they used instead was not admissible
+      // and lost NISS solutions (found against a brute-force enumeration).
+      const split = o.goal === 'DR' || o.goal === 'pseudo' || /^fe[123]s$/.test(o.goal)
+                    || /^0c\de$/.test(o.goal);
+      prIn(SH[2][0], SH[2][1], () => scanSwitch(X,  a, p,  pi, o.max,
+        (post, pre, cd, nd) => emit(pre, post, a, cd, 'X', nd), gate, eoG,
+        null, null, null, split ? o.max >> 1 : null, true));
+      prIn(SH[3][0], SH[3][1], () => scanSwitch(Xi, a, pi, p,  o.max,
+        (post, pre, cd, nd) => emit(post, pre, a, cd, 'Xi', nd), gate, eoG,
+        null, null, null, split ? (o.max - 1) >> 1 : null, true));
+    }
+  }));
+  out.sort((x, y) => x.len - y.len);
+  return out;
+}
+
+// ---- staged deep pass -------------------------------------------------------------
+// Past the exhaustive depth the whole tree is no longer walked.  Every readable solution
+// opens with a stage that is itself short - an EO inside the EO limit, a wrong-axis EO, or
+// an EOM for the EO-free reading - so those states are enumerated first and a DR search
+// runs from each.  Many move sequences reach the same state and share every continuation,
+// so the roots are grouped by state: that grouping is where the saving comes from.  The
+// pass only generates candidates; verbalise still judges each one on its own, so an
+// over-inclusive root set costs time and never correctness.
+function stateKey(s){
+  return Array.from(s.ep).join(',') + '/' + Array.from(s.cp).join(',') + '/'
+       + Array.from(s.co).join('') + '/' + Array.from(s.eo[0]).join('')
+       + Array.from(s.eo[1]).join('') + Array.from(s.eo[2]).join('');
+}
+// every sequence up to `lim` obeying the move rules, with the state it reaches
+function sideWalk(st0, lim, cb){
+  const cur = [];
+  const rec = (st, lf, lax, used) => {
+    cb(cur, st);
+    if(cur.length >= lim) return;
+    for(let k = 0; k < NM; k++){
+      const fc = FACE[k];
+      if(fc === lf) continue;
+      if(OPP[lf] === fc && fc > lf) continue;
+      if(AXIS[k] === lax && (used & (1 << FIDX[fc]))) continue;
+      cur.push(MOVES[k]);
+      rec(C.applyMove(st, MOVES[k]), fc, AXIS[k],
+          AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
+      cur.pop();
+    }
+  };
+  rec(st0, '', -1, 0);
+}
+// Roots for DR axis `a`.  The first stage's boundary is read on each side independently -
+// the last quarter turn of that stage's axis on the normal side and on the inverse side -
+// so a root is a PAIR of prefixes (P on the normal side, Q on the inverse side) whose
+// lengths add up to at most the stage limit.  That is what makes an EO split across a
+// NISS switch a root like any other: it is not a prefix of the search order, but the node
+// it stands on is still  inv(Q) . X . P , so the ordinary scans continue it unchanged.
+// Each prefix has to END on a quarter turn of the banned axis (or be empty), and the
+// continuation may not contain another one: together that pins the boundary exactly where
+// the verbaliser reads it, and stops the same solution arriving from several roots.
+const WALK = {};
+function rootsFor(X, a, lims, trg){
+  const pp = [0, 1, 2].filter(x => x !== a);
+  const top = Math.max(lims.eo, lims.waEo, lims.efEom);
+  if(top < 0) return [];
+  const okEOM = st => eofreeRow(eomLabel(st, pp[0], a), eomLabel(st, pp[1], a), trg) >= 0;
+  // (banned axis, limit) for each stage this pass knows how to start from
+  const stages = [];
+  if(lims.eo    >= 0){ stages.push([eoRef(a), lims.eo, st => eoIndex(st, a) === 0]);
+                       stages.push([eoRef2(a), lims.eo, st => eoIndex2(st, a) === 0]); }
+  // wrong-axis EO (not the EO of axis a): read on the node or its inverse, as the
+  // verbaliser does, since it is not NISS invariant
+  if(lims.waEo  >= 0)  stages.push([a, lims.waEo, st => W.isWAEO(st, a) || W.isWAEO(S.invert(st), a)]);
+  if(lims.efEom >= 0)  stages.push([-1, lims.efEom, okEOM]);
+  if(!stages.length) return [];
+  const endsOn = (seq, ban) => {
+    if(!seq.length) return true;                 // boundary sits on the other side
+    if(ban < 0) return true;                     // EO-free: no axis to pin it to
+    const m = seq[seq.length - 1];
+    return C.FACE_AXIS[m[0]] === ban && C.MOVE_AMT[m] !== 2;
+  };
+  // the two sides' prefixes, enumerated once each and bucketed by length so that only
+  // pairs that can fit inside the limit are ever formed
+  // The inverse side starts from solved, so its walk never changes, and the normal side
+  // is the same for every DR axis of one scramble: both are kept from the last call.
+  const walk = (st0, b, sp) => {
+    const out = []; for(let i = 0; i <= top; i++) out.push([]);
+    let n0 = 0;
+    sideWalk(st0, top, (s, st) => { out[s.length].push({ seq: s.slice(), st });
+      if(s.length === 1) prSet(b + sp * (n0++) / NM); });
+    return out;
+  };
+  const kX = stateKey(X) + '|' + top;
+  if(!WALK.q || WALK.qTop !== top){ WALK.q = walk(C.initState(), 0.25, 0.25); WALK.qTop = top; }
+  if(WALK.pKey !== kX){ WALK.p = walk(X, 0, 0.25); WALK.pKey = kX; }
+  const ps = WALK.p, qs = WALK.q;
+  const out = [];
+  const pairs = [];
+  for(let i = 0; i <= top; i++) for(let j = 0; i + j <= top; j++)
+    for(const P of ps[i]) for(const Q of qs[j]) pairs.push([P, Q]);
+  let iP = 0;
+  for(const [P, Q] of pairs){
+    if((++iP & 4095) === 0) prSet(0.5 + 0.5 * iP / pairs.length);
+    const len = P.seq.length + Q.seq.length;
+    let node = null;
+    for(const [ban, lim, ok] of stages){
+      if(len > lim) continue;
+      if(!endsOn(P.seq, ban) || !endsOn(Q.seq, ban)) continue;
+      if(!node) node = S.compose(S.invert(Q.st), P.st);
+      if(!ok(node)) continue;
+      out.push({ nm: P.seq, im: Q.seq, node, ban, len });
+    }
+  }
+  return out;
+}
+function searchStaged(scrStr, opt){
+  const o = Object.assign({ max: 12, goal: 'DR', axes: [0,1,2], niss: true,
+                            lims: { eo:4, waEo:-1, efEom:-1 }, trg: null }, opt || {});
+  const X = C.applySeq(C.initState(), C.parseScramble(scrStr));
+  const out = [], seen = new Set();
+  const emit = (nm, im, a, node) => {
+    const key = a + '|' + nm.join(' ') + '|' + im.join(' ');
+    if(seen.has(key)) return;
+    seen.add(key);
+    const htr = node ? htrOf(frameNode(X, nm, im), a) : null;
+    const side = nm.length && im.length ? 'niss' : (im.length ? 'i' : 'n');
+    const isDRg = o.goal === 'DR';
+    out.push({ axis: a, nm, im, len: nm.length + im.length, cd: null, src: 'staged',
+               node, side, htr: htr && (isDRg ? htr.name + ',' + htr.edges + 'e' : htr.name),
+               subset: htr && htr.name, htrE: htr && isDRg ? htr.edges : null,
+               coFace: htr && htr.face, coColor: htr && htr.color });
+  };
+  const gate = o.want && o.want.length ? cpGate(nissClosed(o.want)) : null;
+  o.axes.forEach((a, ai) => prIn(ai / o.axes.length, 1 / o.axes.length, () => {
+    const p = prune(a, o.goal, 'n'), pi = prune(a, o.goal, 'i');
+    // roots that stand on the same node with the same tails share every continuation
+    const groups = new Map();
+    // most of the time of this pass goes into forming the roots
+    const roots = prIn(0, 0.8, () => rootsFor(X, a, o.lims, o.trg));
+    for(const r of roots){
+      const sn = seedOf(r.nm), si = seedOf(r.im);
+      const k = stateKey(r.node) + '|' + r.ban + '|' + r.len + '|'
+              + (sn ? sn.lf + sn.lax + sn.used : '-') + '|'
+              + (si ? si.lf + si.lax + si.used : '-');
+      if(!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    // progress: one step per group of roots
+    const nG = groups.size; let iG = 0;
+    for(const rs of groups.values()){
+      prSet(0.8 + 0.2 * (iG++) / nG);
+      const r0 = rs[0], budget = o.max - r0.len;
+      if(budget <= 0) continue;
+      const sn = seedOf(r0.nm), si = seedOf(r0.im), ban = r0.ban;
+      const inv = S.invert(r0.node);
+      const put = (cn, ci, nd) => {
+        for(const r of rs)
+          emit(cn.length ? r.nm.concat(cn) : r.nm.slice(),
+               ci.length ? r.im.concat(ci) : r.im.slice(), a, nd);
+      };
+      // carry on, on the normal side or on the inverse side
+      scanSide(r0.node, a, p,  budget, (sq,_e,_c,_b,nd) => put(sq, [], nd),
+               gate, null, sn, ban);
+      scanSide(inv,     a, pi, budget, (sq,_e,_c,_b,nd) => put([], sq, nd),
+               gate, null, si, ban);
+      // or switch once more, in either direction
+      if(o.niss){
+        scanSwitch(r0.node, a, p,  pi, budget,
+          (post, pre, _cd, nd) => put(pre, post, nd), gate, null, sn, ban, si, budget >> 1);
+        scanSwitch(inv,     a, pi, p,  budget,
+          (post, pre, _cd, nd) => put(post, pre, nd), gate, null, si, ban, sn,
+          (budget - 1) >> 1);
+      }
+    }
+    prSet(1);
+  }));
+  out.sort((x, y) => x.len - y.len);
+  return out;
+}
+
+// Read a DR solution as a sequence of named stages, judged from the move string alone.
+
+
+const AX = ['UD', 'RL', 'FB'];
+const axOf = m => C.FACE_AXIS[m[0]];
+const isQT = m => C.MOVE_AMT[m] !== 2;
+
+// Triggers carried over from DR finder plus: the last few moves that form the DR trigger.
+const TRIGGERS = [
+  ['R'], ['R L'], ['R U R'], ["R U' R"], ['R U2 R', 'L F2 L'], ['R U L'], ["R U' L"],
+  ['R U2 L', 'L F2 R'], ['R U2 F2 R', 'R D2 B2 L', 'L B2 U2 R', 'L F2 D2 L'], ['R U2 D L'],
+  ['R L U R L', "R L U' R L"], ["R U F2 D' L"], ["R U L' U' R"], ["R U' R' U' R"],
+  ["R F2 U' R"], ['F D B2 D\' F'],
+];
+// Expand every trigger over the 48 cube symmetries so the tail of a solution can be
+// matched directly, instead of guessing the trigger length.
+const VEC = {U:[0,1,0], D:[0,-1,0], R:[1,0,0], L:[-1,0,0], F:[0,0,1], B:[0,0,-1]};
+const FACE_FOR = v => Object.keys(VEC).find(k => VEC[k].every((x, i) => x === v[i]));
+const SYMS = (() => {
+  const out = [], perms = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  for(const p of perms) for(let m = 0; m < 8; m++){
+    const sg = [(m & 1) ? -1 : 1, (m & 2) ? -1 : 1, (m & 4) ? -1 : 1];
+    const det = (p[0] === 0 ? (p[1] === 1 ? 1 : -1)
+              : p[0] === 1 ? (p[1] === 2 ? 1 : -1) : (p[1] === 0 ? 1 : -1))
+              * sg[0] * sg[1] * sg[2];
+    const map = {};
+    for(const f of Object.keys(VEC)){
+      const v = VEC[f], r = [0, 0, 0];
+      for(let i = 0; i < 3; i++) r[p[i]] = sg[i] * v[i];
+      map[f] = FACE_FOR(r);
+    }
+    out.push({ map, mirror: det < 0 });
+  }
+  return out;
+})();
+// DRM label of each trigger group, computed from the state it reaches
+const TRIGGER_DRM = TRIGGERS.map(g => {
+  const st = C.applySeq(C.initState(), g[0].split(' '));
+  const m = C.drm(st, 0);
+  return m.c + 'c' + m.e + 'e';
+});
+const TRIGGER_LABEL = TRIGGERS.map(g => g[0]);
+
+// Expansion is cached per enabled-set so toggling triggers stays cheap.
+const SET_CACHE = {};
+// Opposite faces commute, so one trigger has several equally valid spellings (R D U2 L is
+// R U2 D L).  The search emits whichever ordering its own move rules produce, so every
+// commuted form has to be in the set or the trigger goes unrecognised.
+function commutedForms(seq){
+  const out = new Set([seq.join(' ')]);
+  const queue = [seq];
+  while(queue.length){
+    const s = queue.pop();
+    for(let i = 0; i + 1 < s.length; i++){
+      if(OPP[s[i][0]] !== s[i + 1][0]) continue;
+      const a = s.slice();
+      const t = a[i]; a[i] = a[i + 1]; a[i + 1] = t;
+      const k = a.join(' ');
+      if(!out.has(k)){ out.add(k); queue.push(a); }
+    }
+  }
+  return [...out];
+}
+function triggerSet(enabled){
+  const key = enabled ? enabled.map(x => x ? 1 : 0).join('') : 'all';
+  if(SET_CACHE[key]) return SET_CACHE[key];
+  const set = new Set();
+  TRIGGERS.forEach((grp, gi) => {
+    if(enabled && !enabled[gi]) return;
+    for(const t of grp){
+    const base = t.split(' ');
+    for(const sy of SYMS){
+      const mv = base.map(m => {
+        let amt = C.MOVE_AMT[m];
+        if(sy.mirror && amt !== 2) amt = 4 - amt;
+        return C.mkMove(sy.map[m[0]], amt);
+      });
+      for(const f of commutedForms(mv)) set.add(f);
+    }
+    }
+  });
+  SET_CACHE[key] = set;
+  return set;
+}
+const TRIGGER_SET = triggerSet(null);
+const TRIGGER_LEN = [...new Set(TRIGGERS.flat().map(t => t.split(' ').length))]
+  .sort((a, b) => b - a);
+
+// The wrong-axis route uses its own, much smaller trigger table.
+// EO-free triggers finish a DR straight from an EO-XsYd state, so they may turn all
+// three axes.  Table from the user's own 4-move enumeration; each row carries its RZP
+// class and the EO label pair the state must show just before the trigger.
+const EOFREE = [
+  { rzp:"0c2e 2fs 1fd", tw:"0+0", fb:"2s2d", rl:"3s1d", ev:6.48, t:["R U D' F"] },
+  { rzp:"3c2e 2fd", tw:"0+3", fb:"1s3d", rl:"0s2d", ev:7.95, t:["R F R"] },
+  { rzp:"2c2e 1fd", tw:"1+1", fb:"1s1d", rl:"0s2d", ev:7.96, t:["F R F' R"] },
+  { rzp:"8c8e 4fd", tw:"1+7", fb:"1s7d", rl:"3s5d", ev:8.14, t:["F R B L"] },
+  { rzp:"2c2e 1fs 1fd", tw:"1+1", fb:"2s2d", rl:"1s1d", ev:8.4, t:["R U R' F", "F R U' R"] },
+  { rzp:"2c2e 1fs 2fd", tw:"1+1", fb:"2s2d", rl:"1s3d", ev:8.45, t:["R F U' R", "F U' R F"] },
+  { rzp:"8c8e 2fd", tw:"1+7", fb:"0s4d", rl:"4s4d", ev:8.49, t:["F L U R"] },
+  { rzp:"3c4e 1fs 1fd", tw:"0+3", fb:"2s2d", rl:"2s2d", ev:8.57, t:["R U F", "R U D2 F"] },
+  { rzp:"8c8e 2fd", tw:"1+7", fb:"1s3d", rl:"3s5d", ev:8.61, t:["L F U R", "L U F R"] },
+  { rzp:"8c8e 2fd", tw:"1+7", fb:"2s2d", rl:"2s6d", ev:8.9, t:["L U R F"] },
+  { rzp:"6c6e 1fd", tw:"0+6", fb:"2s2d", rl:"1s3d", ev:9.07, t:["R U2 F"] },
+  { rzp:"7c6e", tw:"2+5", fb:"2s2d", rl:"1s1d", ev:9.12, t:["R U2 R F", "R U' R F", "F R' U R", "F R' U2 R", "R F2 R B"] },
+  { rzp:"4c2e 1fd", tw:"2+2", fb:"1s1d", rl:"0s2d", ev:9.22, t:["F R F R"] },
+  { rzp:"6c6e 1fd", tw:"3+3", fb:"2s2d", rl:"1s3d", ev:9.54, t:["R F", "R F2 U2 F", "R U2 R2 F", "R U2 D2 F"] },
+  { rzp:"8c8e 2fd", tw:"4+4", fb:"2s2d", rl:"2s6d", ev:9.57, t:["R L F", "R L U2 F"] },
+  { rzp:"7c8e 2fd", tw:"2+5", fb:"1s3d", rl:"3s5d", ev:9.59, t:["R F L", "R F U' L", "R U' F L"] },
+  { rzp:"5c4e 2fd", tw:"1+4", fb:"1s3d", rl:"1s3d", ev:9.6, t:["R F U R", "R F U2 R", "R U2 F R", "F R U2 F", "F U R F", "F U2 R F"] },
+  { rzp:"6c8e 4fd", tw:"0+6", fb:"2s6d", rl:"2s6d", ev:9.68, t:["R F B L"] },
+  { rzp:"7c6e 1fd", tw:"2+5", fb:"2s2d", rl:"1s3d", ev:9.75, t:["R U' F", "R U2 D F"] },
+  { rzp:"5c4e 1fs 1fd", tw:"1+4", fb:"2s2d", rl:"2s2d", ev:9.82, t:["R F2 U F", "R U R2 F", "R U L2 F", "R B2 U F"] },
+  { rzp:"5c4e 1fd", tw:"1+4", fb:"2s2d", rl:"0s2d", ev:9.82, t:["R F2 R F", "R U2 R' F", "R F' U' R"] },
+  { rzp:"5c4e 1fs", tw:"1+4", fb:"1s1d", rl:"3s1d", ev:9.91, t:["R F U F"] },
+  { rzp:"7c6e 2fd", tw:"2+5", fb:"0s2d", rl:"3s5d", ev:10.06, t:["R F L' F", "F R F' L"] },
+  { rzp:"8c8e", tw:"4+4", fb:"2s2d", rl:"2s2d", ev:10.07, t:["R F2 R2 B"] },
+  { rzp:"5c4e 1fd", tw:"1+4", fb:"1s1d", rl:"1s3d", ev:10.1, t:["R F R2 F", "F U' R' F"] },
+  { rzp:"5c4e 1fs", tw:"1+4", fb:"2s2d", rl:"2s0d", ev:10.14, t:["R U R F"] },
+  { rzp:"6c4e 4fd", tw:"0+6", fb:"0s4d", rl:"2s6d", ev:10.15, t:["F R L F"] },
+  { rzp:"4c4e 1fd", tw:"2+2", fb:"2s2d", rl:"0s2d", ev:10.17, t:["R U' R' F"] },
+  { rzp:"8c8e 2fd", tw:"4+4", fb:"0s4d", rl:"4s4d", ev:10.18, t:["F R L"] },
+  { rzp:"7c8e 2fd", tw:"2+5", fb:"0s4d", rl:"4s4d", ev:10.25, t:["F R U' L"] },
+  { rzp:"7c8e 1fd", tw:"2+5", fb:"2s2d", rl:"2s4d", ev:10.27, t:["R F2 L F", "R U2 L F", "R F' U L"] },
+  { rzp:"6c8e 4fd", tw:"3+3", fb:"1s7d", rl:"3s5d", ev:10.28, t:["F R B' L"] },
+  { rzp:"5c6e 2fd", tw:"1+4", fb:"0s2d", rl:"3s5d", ev:10.32, t:["R F L F", "F R F L"] },
+  { rzp:"5c6e 1fd", tw:"1+4", fb:"2s2d", rl:"1s3d", ev:10.34, t:["R F2 U' F", "R U' R2 F", "R F2 U B", "L U R2 F"] },
+  { rzp:"7c8e 1fd", tw:"2+5", fb:"1s3d", rl:"3s3d", ev:10.35, t:["F R F2 L", "R U F' L"] },
+  { rzp:"7c4e 2fd", tw:"2+5", fb:"1s3d", rl:"1s3d", ev:10.39, t:["R F B2 R"] },
+  { rzp:"4c4e 1fd", tw:"2+2", fb:"1s1d", rl:"1s3d", ev:10.41, t:["R F' U' F"] },
+  { rzp:"6c4e 2fd", tw:"3+3", fb:"1s3d", rl:"1s3d", ev:10.45, t:["R F' U R", "R U' F R"] },
+  { rzp:"6c8e 4fd", tw:"3+3", fb:"2s6d", rl:"2s6d", ev:10.56, t:["R F B' L"] },
+  { rzp:"3c6e 2fd", tw:"0+3", fb:"1s3d", rl:"2s4d", ev:10.57, t:["R F B2 L"] },
+  { rzp:"6c6e 1fs 2fd", tw:"3+3", fb:"2s2d", rl:"3s5d", ev:10.62, t:["R L U F", "R U L' F", "R L U' F"] },
+  { rzp:"4c4e 3fd", tw:"2+2", fb:"1s3d", rl:"1s5d", ev:10.62, t:["R L F R", "R L F' R"] },
+];
+
+const EOFREE_SET = (() => {
+  const set = new Map();
+  for(const row of EOFREE) for(const t of row.t){
+    const base = t.split(' ');
+    for(const sy of SYMS){
+      const mv = base.map(m => {
+        let amt = C.MOVE_AMT[m];
+        if(sy.mirror && amt !== 2) amt = 4 - amt;
+        return C.mkMove(sy.map[m[0]], amt);
+      });
+      for(const f of commutedForms(mv)) set.set(f, row);
+    }
+  }
+  return set;
+})();
+// label pair -> row indices, so a lookup does not rescan the table
+const EOFREE_BY_PAIR = (() => {
+  const m = new Map();
+  EOFREE.forEach((r, i) => {
+    for(const k of [r.fb + '|' + r.rl, r.rl + '|' + r.fb]){
+      if(!m.has(k)) m.set(k, []);
+      if(!m.get(k).includes(i)) m.get(k).push(i);
+    }
+  });
+  return m;
+})();
+// Several rows share one EO label pair, so the DR class the cube shows at the RZP
+// ('3c2e', read with C.drm) picks the row; without a class the first enabled row is used.
+function eofreeRow(a1, a2, enabled, cls){
+  const hits = EOFREE_BY_PAIR.get(a1 + '|' + a2);
+  if(!hits) return -1;
+  for(const i of hits)
+    if((!enabled || enabled[i]) && (!cls || EOFREE[i].rzp.split(' ')[0] === cls)) return i;
+  return -1;
+}
+const EOFREE_LEN = [...new Set(EOFREE.flatMap(r => r.t.map(t => t.split(' ').length)))]
+  .sort((a, b) => b - a);
+function eofreeTail(seq, enabled){
+  for(const L of EOFREE_LEN){
+    if(L > seq.length) continue;
+    const row = EOFREE_SET.get(seq.slice(seq.length - L).join(' '));
+    if(row && (!enabled || enabled[EOFREE.indexOf(row)])) return { len: L, row };
+  }
+  return null;
+}
+// EO-XsYd read on axis x, for a DR on axis d
+function eomLabel(st, x, d){
+  let xs = 0, yd = 0;
+  for(let p = 0; p < 12; p++){
+    if(!st.eo[x][p]) continue;
+    if(C.IN_SLICE[d][st.ep[p]]) xs++; else yd++;
+  }
+  return xs + 's' + yd + 'd';
+}
+
+const WA_TRIGGERS = [['R'], ['R U L'], ["R U' L"], ['R U R'], ["R U R'"]];
+const WA_SET = (() => {
+  const set = new Set();
+  for(const grp of WA_TRIGGERS) for(const t of grp){
+    const base = t.split(' ');
+    for(const sy of SYMS){
+      const mv = base.map(m => {
+        let amt = C.MOVE_AMT[m];
+        if(sy.mirror && amt !== 2) amt = 4 - amt;
+        return C.mkMove(sy.map[m[0]], amt);
+      });
+      for(const f of commutedForms(mv)) set.add(f);
+    }
+  }
+  return set;
+})();
+// length of a trigger sitting at the very end of `seq`, for a given expanded set
+function tailLen(seq, set, lens){
+  for(const L of lens){
+    if(L > seq.length) continue;
+    if(set.has(seq.slice(seq.length - L).join(' '))) return L;
+  }
+  return 0;
+}
+const WA_LEN = [...new Set(WA_TRIGGERS.flat().map(t => t.split(' ').length))]
+  .sort((a, b) => b - a);
+// length of the trigger sitting at the very end of `seq`, or 0 when there is none
+function triggerTail(seq, set){
+  const S2 = set || TRIGGER_SET;
+  for(const L of TRIGGER_LEN){
+    if(L > seq.length) continue;
+    if(S2.has(seq.slice(seq.length - L).join(' '))) return L;
+  }
+  return 0;
+}
+
+// index (1-based count of moves) of the last quarter turn on `axis`
+function lastQT(seq, axis, upto){
+  for(let i = (upto === undefined ? seq.length : upto) - 1; i >= 0; i--)
+    if(axOf(seq[i]) === axis && isQT(seq[i])) return i + 1;
+  return -1;
+}
+
+// Stage positions for a solution written as (normal, inverse).  Each stage is found on
+// both sides independently and the two cut points are added: an EO is complete once the
+// last quarter turn on that axis has been played, counting both sides, and the RZP the
+// same way once the trigger has been cut off the end of the side that carries it.
+// A half turn on the stage's own axis sitting right before the stage's last quarter turn
+// does not belong to the stage, so it is not counted - but it cannot just be left inside
+// the printed segment either, or the moves shown would not actually finish the stage.
+// The two are on the same axis and therefore commute, so the fix is to swap them: the
+// quarter turn moves ahead of the half turns, which then open the next stage.  The
+// permutation is untouched, so it is the same solution written in the order that reads
+// correctly - D' R2 L becomes D' L R2, an EO of D' L with R2 left over.
+function rotateStage(seq, ax, upto){
+  const q = lastQT(seq, ax, upto);
+  if(q <= 1) return seq;
+  let p = q;
+  while(p >= 2 && C.MOVE_AMT[seq[p - 2]] === 2 && C.FACE_AXIS[seq[p - 2][0]] === ax) p--;
+  if(p === q) return seq;
+  return seq.slice(0, p - 1)
+            .concat([seq[q - 1]], seq.slice(p - 1, q - 1), seq.slice(q));
+}
+// spelling -> trigger groups it belongs to, for the enabled set (cached like triggerSet)
+const GROUP_CACHE = {};
+function triggerGroups(enabled){
+  const key = enabled ? enabled.map(x => x ? 1 : 0).join('') : 'all';
+  if(GROUP_CACHE[key]) return GROUP_CACHE[key];
+  const map = new Map();
+  TRIGGERS.forEach((grp, gi) => {
+    if(enabled && !enabled[gi]) return;
+    for(const t of grp){
+      const base = t.split(' ');
+      for(const sy of SYMS){
+        const mv = base.map(m => {
+          let amt = C.MOVE_AMT[m];
+          if(sy.mirror && amt !== 2) amt = 4 - amt;
+          return C.mkMove(sy.map[m[0]], amt);
+        });
+        for(const f of commutedForms(mv)){
+          const g = map.get(f);
+          if(!g) map.set(f, [gi]); else if(!g.includes(gi)) g.push(gi);
+        }
+      }
+    }
+  });
+  GROUP_CACHE[key] = map;
+  return map;
+}
+const WA_SPELL_LEN = (() => {
+  const m = new Map();
+  for(const f of WA_SET) m.set(f, f.split(' ').length);
+  return m;
+})();
+// the three wrong-axis triggers the settings switch (FB-axis DR): R (DR-4c4e 0fs),
+// R U L (DR-3c2e 1fs, with R U' L) and R U R (DR-7c8e 1fs, with R U R')
+const WA_GROUPS = [{ t:'R', rzp:'DR-4c4e 0fs' }, { t:'R U L', rzp:'DR-3c2e 1fs' }, { t:'R U R', rzp:'DR-7c8e 1fs' }];
+// an EO-free RZP class with both counts, zeros included ("3c2e 2fd" -> "3c2e 0fs 2fd");
+// the recon leaves the zeros out unless asked
+const efFull = r => { const m = /^(\S+)(?: (\d+)fs)?(?: (\d+)fd)?$/.exec(r);
+  return m ? m[1] + ' ' + (m[2] || 0) + 'fs ' + (m[3] || 0) + 'fd' : r; };
+const WA_GROUP_OF = (() => {
+  const of = [0, 1, 1, 2, 2], m = new Map();
+  WA_TRIGGERS.forEach((grp, gi) => { for(const t of grp){
+    const base = t.split(' ');
+    for(const sy of SYMS){
+      const mv = base.map(x => { let amt = C.MOVE_AMT[x]; if(sy.mirror && amt !== 2) amt = 4 - amt;
+                                 return C.mkMove(sy.map[x[0]], amt); });
+      for(const f of commutedForms(mv)) m.set(f, of[gi]);
+    } } });
+  return m;
+})();
+
+// Stage positions for a solution written as (normal, inverse).
+//
+// The trigger can sit at the end of either side, and the shortest triggers (R) match any
+// final quarter turn, so the side cannot be decided from the letters alone.  When the
+// scramble state X0 is known, every (side, length) that spells an enabled trigger is
+// tried and only the ones the cube agrees with are kept:
+//   - the state right before the trigger shows that trigger's own DR class, and
+//   - the RZP boundary already shows that same class, so the moves between the RZP and
+//     the trigger really are the "wait" moves of the DR (U, D and half turns).
+// The RZP boundary is the last quarter turn off the DR axis before the trigger: from
+// there on only DR moves are played until the trigger.
+// The wrong-axis route is read the same way with its own trigger table: the trigger is
+// cut first, so a quarter turn on the DR axis inside the trigger (the U of R U L) no
+// longer counts as part of the wrong-axis EO, and the EO boundary is accepted only when
+// the cube really shows a wrong-axis EO there.
+// Without X0 (unit tests) the old letter-only reading is kept.
+// What the move letters alone settle, once the end state is a genuine DR on axis a (the
+// search guarantees it; Z below is that state, in the DR group as a permutation):
+//  - the DR class in front of a trigger T is that of T alone: the state is Z.inv(T) when T
+//    ends the normal side and T.Z when it ends the inverse side, and a DR-group factor on
+//    either end changes no corner orientation and no slice membership on axis a;
+//  - so is the class at the RZP boundary, as only DR moves come between it and T;
+//  - the EO on an axis x at its boundary (the last x quarter turn in front of T) is solved
+//    exactly when T, put on the solved cube the same way, leaves it solved.
+// These are read from small caches instead of composing the scramble each time.
+const TRIG_CLS = new Map(), TRIG_EO = new Map();
+function trigClass(T, side, a){
+  const k = a + '|' + side + '|' + T.join(' ');
+  let v = TRIG_CLS.get(k);
+  if(v === undefined){
+    const m = C.drm(C.applySeq(C.initState(), side ? T : C.invertSeq(T)), a);
+    TRIG_CLS.set(k, v = m.c + 'c' + m.e + 'e');
+  }
+  return v;
+}
+function trigKeepsEO(T, side, x){
+  const k = x + '|' + side + '|' + T.join(' ');
+  let v = TRIG_EO.get(k);
+  if(v === undefined) TRIG_EO.set(k, v = C.eoSolved(C.applySeq(C.initState(), side ? T : C.invertSeq(T)), x));
+  return v;
+}
+function stages(nm, im, drAxis, trg, X0, waTrg){
+  const perp = [0, 1, 2].filter(a => a !== drAxis);
+  // only a half turn ON THE SAME AXIS can be pushed out of a stage (D' R2 L is a
+  // four-move EO D' L plus a stray R2); rotateStage then writes it in that order
+  const trim = (seq, pos, ax) => {
+    let p = pos;
+    while(p >= 2 && C.MOVE_AMT[seq[p - 2]] === 2 && C.FACE_AXIS[seq[p - 2][0]] === ax) p--;
+    return p;
+  };
+  const at = (seq, ax, upto) => {
+    const p = Math.max(0, lastQT(seq, ax, upto));
+    return p ? trim(seq, p, ax) : 0;
+  };
+  const has = (ax) => lastQT(nm, ax) > 0 || lastQT(im, ax) > 0;
+  const lastOffAxis = (seq, upto) => {
+    for(let k = upto - 1; k >= 0; k--)
+      if(C.FACE_AXIS[seq[k][0]] !== drAxis && C.MOVE_AMT[seq[k]] !== 2) return k + 1;
+    return 0;
+  };
+  const stAt = X0 ? (i, j) =>
+    S.compose(S.invert(C.applySeq(C.initState(), im.slice(0, j))),
+              C.applySeq(X0, nm.slice(0, i))) : null;
+  const cls = (p) => { const m = C.drm(stAt(p[0], p[1]), drAxis); return m.c + 'c' + m.e + 'e'; };
+
+  const eo = {}, eoPos = {}, eoHas = {};
+  for(const x of perp){
+    eoPos[x] = [at(nm, x), at(im, x)];
+    eo[x] = eoPos[x][0] + eoPos[x][1];
+    eoHas[x] = has(x);
+  }
+
+  // the RZP boundary in front of a trigger cut at 'cut': the last quarter turn off the DR
+  // axis before the trigger, so that only DR moves (DR-axis turns and half turns) come
+  // between the RZP and the trigger.  The cube has to show the trigger's class there.
+  // Without X0 the old letter reading is kept: last quarter turn on the trigger's axis.
+  const rzpBefore = (cut, tax, want) => {
+    if(!X0){
+      const p = [Math.max(0, lastQT(nm, tax, cut[0])), Math.max(0, lastQT(im, tax, cut[1]))];
+      return (p[0] + p[1] === 0) ? cut.slice() : p;
+    }
+    const q = [lastOffAxis(nm, cut[0]), lastOffAxis(im, cut[1])];
+    return q;                               // its class is the trigger's (see trigClass)
+  };
+
+  // ---- ordinary (EDH) trigger -------------------------------------------------------
+  const groups = triggerGroups(trg);
+  const cands = [];
+  for(const side of [0, 1]){
+    const seq = side ? im : nm;
+    for(const L of TRIGGER_LEN){
+      if(L > seq.length) continue;
+      const gs = groups.get(seq.slice(seq.length - L).join(' '));
+      if(!gs) continue;
+      const cut = side ? [nm.length, im.length - L] : [nm.length - L, im.length];
+      const tax = C.FACE_AXIS[seq[seq.length - 1][0]];
+      let want = null;
+      if(X0){
+        want = trigClass(seq.slice(seq.length - L), side, drAxis);
+        if(!gs.some(g => TRIGGER_DRM[g] === want)) continue;
+      }
+      const p = rzpBefore(cut, tax, want);
+      if(!p) continue;
+      // the EO boundary on each perpendicular axis, read in front of the trigger: an
+      // EO-breaking trigger (F D B2 D' F) turns the EO axis itself, so the EO is the
+      // last quarter turn on that axis before the trigger, not the last one overall
+      const eoAt = {};
+      for(const x of perp) eoAt[x] = [at(nm, x, cut[0]), at(im, x, cut[1])];
+      cands.push({ side, len: L, cut, rzpPos: p, rzp: p[0] + p[1], rzpAx: tax, cls: want, eoAt });
+      if(!X0) break;                        // letters only: longest match on this side
+    }
+    if(!X0 && cands.length) break;         // letters only: normal side first
+  }
+  if(X0) cands.sort((u, v) => u.rzp - v.rzp || v.len - u.len);
+  let rzp = -1, rzpAx = -1, rzpPos = [0, 0], trigger = 0;
+  if(cands.length){
+    const c = cands[0];
+    rzp = c.rzp; rzpAx = c.rzpAx; rzpPos = c.rzpPos; trigger = c.len;
+  } else if(X0){
+    rzp = Infinity;                         // no trigger the cube agrees with: no RZP reading
+  } else {
+    for(const x of perp){
+      const p = [at(nm, x), at(im, x)];
+      const v = p[0] + p[1];
+      if(v > rzp){ rzp = v; rzpAx = x; rzpPos = p; }
+    }
+  }
+
+  // ---- wrong-axis ---------------------------------------------------------------
+  // candidates: every wrong-axis trigger at the end of either side, plus "no trigger"
+  // (only usable when the RZP stage is switched off).  The EO boundary is the last
+  // quarter turn on the DR axis before the cut.
+  const waOK = (p) => {
+    if(!X0) return true;
+    const s = stAt(p[0], p[1]);
+    return W.isWAEO(s, drAxis) || W.isWAEO(S.invert(s), drAxis);
+  };
+  const waCands = [];
+  for(const side of [0, 1]){
+    const seq = side ? im : nm;
+    for(const L of WA_LEN){
+      if(L > seq.length || WA_SPELL_LEN.get(seq.slice(seq.length - L).join(' ')) !== L) continue;
+      if(waTrg && !waTrg[WA_GROUP_OF.get(seq.slice(seq.length - L).join(' '))]) continue;
+      const cut = side ? [nm.length, im.length - L] : [nm.length - L, im.length];
+      const tax = C.FACE_AXIS[seq[seq.length - 1][0]];
+      let want = null;
+      if(X0){ want = trigClass(seq.slice(seq.length - L), side, drAxis);
+              if(want === '0c0e') continue; }
+      const wp = rzpBefore(cut, tax, want);
+      if(!wp) continue;
+      const ep = [at(nm, drAxis, cut[0]), at(im, drAxis, cut[1])];
+      if(!waOK(ep)) continue;
+      waCands.push({ side, len: L, cut, waPos: ep, wa: ep[0] + ep[1],
+                     grp: WA_GROUP_OF.get(seq.slice(seq.length - L).join(' ')),
+                     wrzpPos: wp, wrzp: wp[0] + wp[1], cls: want });
+      if(!X0) break;
+    }
+    if(!X0 && waCands.length) break;
+  }
+  waCands.sort((u, v) => (u.wrzp - v.wrzp) || (u.wa - v.wa));
+  const waFull = [at(nm, drAxis), at(im, drAxis)];
+  const waNoTrg = waOK(waFull) ? { len: 0, cut: [nm.length, im.length], waPos: waFull,
+                                   wa: waFull[0] + waFull[1] } : null;
+  const w0 = waCands[0];
+  const waPos = w0 ? w0.waPos : waFull;
+  return { eo, eoPos, eoHas,
+           wa: waPos[0] + waPos[1], waPos, waHas: has(drAxis),
+           waCands, waNoTrg,
+           wrzp: w0 ? w0.wrzp : -1, wrzpPos: w0 ? w0.wrzpPos : [0, 0],
+           rzp, rzpAx, rzpPos, cands, trigger,
+           total: nm.length + im.length };
+}
+
+const LIMITS = { eo:4, rzp:5, dr:11, waEo:2, waRzp:3,
+                        nissEO:true, rzpBefore:true, rzpDuring:false, triggers:null,
+                        pairEO:false, pairEOMax:4, useRZP:true,
+                        eoFree:false, efEom:2, efRzp:3, efTrg:null,
+                        edh:true, wrongAxis:true };
+
+function route(nm, im, drAxis, lim, X0){
+  let L = Object.assign({}, LIMITS, lim || {});
+  const perp = [0, 1, 2].filter(a => a !== drAxis);
+  const total = nm.length + im.length;
+  if(total > L.dr) return null;
+  // Move limits are either running totals (the RZP ends by move N of the whole solution)
+  // or per step (the RZP itself takes at most N moves, the DR step after it at most M).
+  // The RZP and the DR are switched separately (L.stepR, L.stepD; L.step sets both).
+  // Per step, L.rzpS / L.waRzpS / L.efRzpS / L.drS hold the step limits and L.dr is only
+  // the overall cap (the deepest search, or the HTR subset's own limit).
+  const SR = !!(L.stepR || L.step), SD = !!(L.stepD || L.step);
+  // wrong-axis and EO-free count their RZP on their own switches (the EDH one by default)
+  const SW = L.stepW != null ? !!L.stepW : SR, SF = L.stepF != null ? !!L.stepF : SR;
+  const rzpFits = (e2, mt, tot, stp, sw = SR) => sw ? mt - e2 <= stp : mt <= tot;
+  const drFits = mt => !SD || total - mt <= L.drS;
+  const st = stages(nm, im, drAxis, L.triggers, X0, L.waTrg);
+  // "NISS EO" allows the EO stage to use both sides;  "NISS RZP" allows the RZP stage to.
+  // Turning one off means that stage must live entirely on a single side.
+  // A stage spans one side only when it adds moves to just one of the two.
+  const oneSided = (from, to) =>
+    (to[0] - from[0] === 0) || (to[1] - from[1] === 0);
+  // "before step": the RZP may open on the side the EO did not finish on.
+  // "during step": the RZP may itself switch sides part-way through.
+  const rzpOK = (ep, mp) => {
+    const dn = mp[0] - ep[0], di = mp[1] - ep[1];
+    if(dn && di) return L.rzpDuring;          // uses both sides -> a switch inside the step
+    if(!dn && !di) return true;               // zero-move RZP
+    // which side did the EO end on?  the one that has any moves at all.  An EO that uses
+    // both sides may have finished on either, so the RZP is not a switch either way.
+    if(ep[0] && ep[1]) return true;
+    const eoSide = ep[0] ? 'n' : ep[1] ? 'i' : null;
+    const rzpSide = dn ? 'n' : 'i';
+    if(eoSide && eoSide !== rzpSide) return L.rzpBefore;
+    return true;
+  };
+  // An EO that finishes on the two opposite faces of its own axis (F B, R L, U D) can be
+  // given its own budget; when that option is off it just uses the ordinary EO limit.
+  const pairEnd = (seq, ax) => {
+    if(seq.length < 2) return false;
+    const p = seq[seq.length - 2], q = seq[seq.length - 1];
+    return C.FACE_AXIS[p[0]] === ax && C.FACE_AXIS[q[0]] === ax
+        && OPP[p[0]] === q[0] && C.MOVE_AMT[p] !== 2 && C.MOVE_AMT[q] !== 2;
+  };
+  const eoBudget = (x, ep) => {
+    if(!L.pairEO) return L.eo;
+    const tail = ep[0] ? nm.slice(0, ep[0]) : im.slice(0, ep[1]);
+    return pairEnd(tail, x) ? L.pairEOMax : L.eo;
+  };
+  let eoAx = null, eoAt = Infinity;
+  // tie-break runs FB -> RL -> UD, so the later axis index wins an equal move count
+  for(const x of [...perp].reverse())
+    if(st.eoHas[x] && st.eo[x] < eoAt){ eoAt = st.eo[x]; eoAx = x; }
+  // the RZP never starts before the EO ended on the same side, so clamp first and judge
+  // the limit on the clamped total - otherwise the printed count can exceed the setting
+  const midPos = p => [Math.max(p[0], st.rzpPos[0]), Math.max(p[1], st.rzpPos[1])];
+  const midTotal = p => { const m = midPos(p); return m[0] + m[1]; };
+  // every limit counts from the scramble, so the RZP bound is the cumulative move count,
+  // not the number of moves spent inside the RZP stage
+  // With the RZP stage switched off the solution is read as EO then DR: every DR that
+  // follows an EO inside the limit counts, with no trigger or RZP position involved.
+  // EO-free: the solution ends on a trigger from the EO-free table, and the RZP begins
+  // where both sides already show that trigger's EO label pair.  EOM is not NISS
+  // invariant, so both sides are read from the actual cube state, not from the moves.
+  // EO-free: the DR is built straight from an EO-XsYd state.  The trigger itself is not
+  // matched as a string - a row is identified by the EO label PAIR the cube shows at the
+  // RZP, which is what the table keys on.  EOM is not NISS invariant, so both sides are
+  // read from the actual state rather than from the move letters.
+  if(L.eoFree && X0){
+    const perp2 = [0, 1, 2].filter(x => x !== drAxis);
+    const total = nm.length + im.length;
+    const stateAt = (i, j) =>
+      S.compose(S.invert(C.applySeq(C.initState(), im.slice(0, j))),
+                C.applySeq(X0, nm.slice(0, i)));
+    const labels = (i, j) => {
+      const s = stateAt(i, j);
+      return [eomLabel(s, perp2[0], drAxis), eomLabel(s, perp2[1], drAxis)];
+    };
+    // The trigger sits at the end; between the RZP and the trigger only DR moves may
+    // appear, so the RZP is the last quarter turn off the DR axis before the trigger.
+    // Try each trigger length and keep the first whose label pair names a table row.
+    const lastOff = (seq, upto) => {
+      for(let k = upto - 1; k >= 0; k--){
+        const m = seq[k];
+        if(C.FACE_AXIS[m[0]] !== drAxis && C.MOVE_AMT[m] !== 2) return k + 1;
+      }
+      return 0;
+    };
+    const onN = nm.length >= im.length ? nm.length > 0 : false;
+    let found = null;
+    for(let tl = 4; tl >= 1 && !found; tl--){
+      const endN = nm.length, endI = im.length;
+      const cutN = endN >= tl ? endN - tl : endN;
+      const cutI = endN >= tl ? endI : Math.max(0, endI - tl);
+      if(cutN + cutI >= total) continue;
+      const pos = [lastOff(nm, cutN), lastOff(im, cutI)];
+      const [a1, a2] = labels(pos[0], pos[1]);
+      const m = C.drm(stateAt(pos[0], pos[1]), drAxis);
+      const ri = eofreeRow(a1, a2, L.efTrg, m.c + 'c' + m.e + 'e');
+      if(ri >= 0) found = { row: EOFREE[ri], pos, len: pos[0] + pos[1] };
+    }
+    if(found && (SF || found.len <= L.efRzp) && drFits(found.len)){
+      // the EOM stage ends as soon as the row's primary label is on the cube
+      let ep = null;
+      for(let n = 0; n <= found.len && !ep; n++)
+        for(let i = Math.max(0, n - im.length); i <= Math.min(n, nm.length) && !ep; i++){
+          const [a1, a2] = labels(i, n - i);
+          if(a1 === found.row.fb || a2 === found.row.fb) ep = [i, n - i];
+        }
+      if(ep && ep[0] + ep[1] <= L.efEom
+         && (!SF || found.len - (ep[0] + ep[1]) <= L.efRzpS))
+        return { kind:'EO-free', eoAxis:drAxis, eo:ep[0] + ep[1], eoPos:ep,
+                 mid:found.len, midPos:found.pos,
+                 st, eoFree:found.row };
+    }
+  }
+  // Once a stage axis is picked, the solution is rewritten so that the stage really does
+  // end where it is counted to end (rotateStage), and the boundaries are read again from
+  // the rewritten form.  Without this the printed EO can show a stray half turn and leave
+  // out the quarter turn that actually solves the EO.
+  // With the scramble known an axis with no quarter turn at all is still an EO axis: the
+  // EO was already there (0 moves).  Every axis is tried, cheapest EO first, ties FB -> RL
+  // -> UD, and the EO boundary is checked on the cube.
+  const eoOK = (v, p, x) => !X0 || C.eoSolved(
+    S.compose(S.invert(C.applySeq(C.initState(), v.im.slice(0, p[1]))),
+              C.applySeq(X0, v.nm.slice(0, p[0]))), x);
+  const forAxis = (ax, cut) => {
+    const nm2 = rotateStage(nm, ax, cut ? cut[0] : undefined);
+    const im2 = rotateStage(im, ax, cut ? cut[1] : undefined);
+    const st2 = (nm2 === nm && im2 === im) ? st : stages(nm2, im2, drAxis, L.triggers, X0, L.waTrg);
+    return { nm: nm2, im: im2, st: st2, end: [nm2.length, im2.length] };
+  };
+  // the class the cube shows at a boundary (null without the scramble state)
+  const clsAt = (v, p) => {
+    if(!X0) return null;
+    const s = S.compose(S.invert(C.applySeq(C.initState(), v.im.slice(0, p[1]))),
+                        C.applySeq(X0, v.nm.slice(0, p[0])));
+    const m = C.drm(s, drAxis);
+    return m.c + 'c' + m.e + 'e';
+  };
+  // the wrong-axis candidate with the same trigger cut, read again after the rewrite
+  const waAgain = (v, c) => c.len
+    ? v.st.waCands.find(d => d.side === c.side && d.len === c.len) || null
+    : v.st.waNoTrg;
+  if(!L.useRZP){
+    if(L.edh && X0){
+      const axes = [...perp].reverse().sort((p, q) => st.eo[p] - st.eo[q]);
+      for(const x of axes){
+        if(st.eo[x] > eoBudget(x, st.eoPos[x])) continue;
+        const v = forAxis(x), ep = v.st.eoPos[x], e2 = ep[0] + ep[1];
+        // no x quarter turn follows ep, so the EO the DR ends with is already there
+        if(e2 <= eoBudget(x, ep) && (L.nissEO || oneSided([0,0], ep))
+           && drFits(e2))
+          return { kind:'EO->DR', eoAxis:x, eo:e2, eoPos:ep,
+                   mid:e2, midPos:ep, st:v.st, nm:v.nm, im:v.im, noRzp:true };
+      }
+    } else if(L.edh && eoAx !== null && eoAt <= eoBudget(eoAx, st.eoPos[eoAx])){
+      const v = forAxis(eoAx), ep = v.st.eoPos[eoAx], e2 = ep[0] + ep[1];
+      if((L.nissEO || oneSided([0,0], ep)) && drFits(e2))
+        return { kind:'EO->DR', eoAxis:eoAx, eo:e2, eoPos:ep,
+                 mid:e2, midPos:ep, st:v.st, nm:v.nm, im:v.im, noRzp:true };
+    }
+    // the RZP switch belongs to the EO branch: wrong-axis keeps its own RZP
+    L = { ...L, edh: false };
+  }
+  if(L.edh && X0){
+    // every (EO axis, trigger) pair the cube agrees with; the best reading is the shortest
+    // EO, then the shortest RZP, then the axis order FB -> RL -> UD
+    let best = null;
+    for(const x of perp) for(const c of st.cands){
+      if(c.eoAt[x][0] + c.eoAt[x][1] > L.eo && !L.pairEO) continue;
+      const v = forAxis(x, c.cut);
+      const c2 = v.st.cands.find(d => d.side === c.side && d.len === c.len);
+      if(!c2) continue;
+      const ep = c2.eoAt[x], e2 = ep[0] + ep[1];
+      if(e2 > eoBudget(x, ep) || !(L.nissEO || oneSided([0,0], ep))) continue;
+      const mp = [Math.max(ep[0], c2.rzpPos[0]), Math.max(ep[1], c2.rzpPos[1])];
+      const mt = mp[0] + mp[1];
+      if(mt < e2 || !rzpFits(e2, mt, L.rzp, L.rzpS) || !drFits(mt)
+         || !rzpOK(ep, mp) || !oneSided(mp, v.end)) continue;
+      // the class at the RZP boundary is the trigger's, and the EO there is settled by the
+      // trigger alone (see trigClass / trigKeepsEO)
+      const okEO = trigKeepsEO((c2.side ? v.im : v.nm).slice(-c2.len), c2.side, x);
+      if(!okEO) continue;
+      const better = !best || e2 < best.eo || (e2 === best.eo && (mt < best.mid
+                   || (mt === best.mid && x > best.eoAxis)));
+      if(better) best = { kind:'EO->RZP', eoAxis:x, eo:e2, eoPos:ep, mid:mt, midPos:mp,
+                          st:v.st, nm:v.nm, im:v.im };
+    }
+    if(best) return best;
+  } else if(L.edh && eoAx !== null && eoAt <= eoBudget(eoAx, st.eoPos[eoAx])){
+    const v = forAxis(eoAx), ep = v.st.eoPos[eoAx], e2 = ep[0] + ep[1];
+    if(e2 <= eoBudget(eoAx, ep) && (L.nissEO || oneSided([0,0], ep))){
+      // every trigger reading the cube agrees with, shortest RZP first
+      const cs = X0 ? v.st.cands
+                    : [{ rzpPos: v.st.rzpPos, cls: null }];
+      for(const c of cs){
+        const mp = [Math.max(ep[0], c.rzpPos[0]), Math.max(ep[1], c.rzpPos[1])];
+        const mt = mp[0] + mp[1];
+        // the DR stage itself never switches sides: once the RZP is settled the rest of
+        // the solution has to live on one side, otherwise the RZP was not really finished
+        if(mt >= e2 && rzpFits(e2, mt, L.rzp, L.rzpS) && drFits(mt)
+           && rzpOK(ep, mp) && oneSided(mp, v.end)
+           && (!c.cls || clsAt(v, mp) === c.cls))
+          return { kind:'EO->RZP', eoAxis:eoAx, eo:e2, eoPos:ep, mid:mt, midPos:mp,
+                   st:v.st, nm:v.nm, im:v.im };
+      }
+    }
+  }
+  // a wrong-axis EO of zero moves is legitimate: the scramble may already have it, in
+  // which case there is simply no quarter turn on the DR axis to point at
+  if(L.wrongAxis){
+    for(const c of st.waCands){
+      if(c.wa > L.waEo) continue;
+      const v = forAxis(drAxis, c.cut), c2 = waAgain(v, c);
+      if(!c2) continue;
+      const ep = c2.waPos, e2 = ep[0] + ep[1];
+      const mp = [Math.max(ep[0], c2.wrzpPos[0]), Math.max(ep[1], c2.wrzpPos[1])];
+      const mt = mp[0] + mp[1];
+      if(e2 <= L.waEo && mt >= e2 && rzpFits(e2, mt, L.waRzp, L.waRzpS, SW) && drFits(mt)
+         && (L.nissEO || oneSided([0,0], ep)) && rzpOK(ep, mp) && oneSided(mp, v.end)
+         )
+        return { kind:'wrong-axis EO->RZP', eoAxis:drAxis, eo:e2, eoPos:ep,
+                 mid:mt, midPos:mp, st:v.st, nm:v.nm, im:v.im, waGrp: c2.grp };
+    }
+  }
+  return null;
+}
+
+// optimal finish from the DR state, using the existing phase-2 solver
+function finish(node, drAxis, S){
+  const r = S.solveFinish(S.toDomino(node, drAxis), 1);
+  if(r.len < 0) return null;
+  return S.fromDomino(r.sols[0], drAxis);
+}
+
+function describe(nm, im, drAxis, lim, htr, X0){
+  const r = route(nm, im, drAxis, lim, X0);
+  if(!r) return null;
+  // the route may have rewritten the solution so each stage ends where it is counted to
+  const NM = r.nm || nm, IM = r.im || im;
+  // The RZP line is named by the DR class the cube is standing in at that point, read off
+  // the actual state rather than off the trigger table: it comes out the same (a trigger
+  // leads from its own class to the DR) and it still has an answer when no trigger was
+  // matched.  The class is NISS invariant, so the composed state is the right thing to
+  // read it from.
+  const drmAt = (mp) => {
+    if(!X0) return null;
+    const st = S.compose(S.invert(C.applySeq(C.initState(), IM.slice(0, mp[1]))),
+                         C.applySeq(X0, NM.slice(0, mp[0])));
+    const m = C.drm(st, drAxis);
+    return 'DR-' + m.c + 'c' + m.e + 'e';
+  };
+  const seg = (a, b) => {
+    const n = NM.slice(a[0], b[0]).join(' ');
+    const i = IM.slice(a[1], b[1]).join(' ');
+    return [n, i ? '(' + i + ')' : ''].filter(Boolean).join(' ') || '.';
+  };
+  // a later stage never starts before an earlier one ended on the same side, otherwise the
+  // slices overlap and the same moves are printed twice
+  const midPos = r.midPos;
+  const end = [NM.length, IM.length];
+  return {
+    kind: r.kind, eoAxis: AX[r.eoAxis], nm: NM, im: IM,
+    lines: r.eoFree
+      ? [
+          [seg([0,0], r.eoPos), 'EOM (' + r.eoFree.fb + ' / ' + r.eoFree.rl + ')', r.eo],
+          [seg(r.eoPos, midPos), 'DR-' + efFull(r.eoFree.rzp), r.mid],
+          [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
+        ]
+      : r.noRzp
+      ? [
+          [seg([0,0], r.eoPos),
+           (r.kind.startsWith('wrong') ? 'wrong-axis EO' : 'EO') + ' (' + AX[r.eoAxis] + ')', r.eo],
+          [seg(r.eoPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
+        ]
+      : [
+          [seg([0,0], r.eoPos),
+           (r.kind.startsWith('wrong') ? 'wrong-axis EO' : 'EO') + ' (' + AX[r.eoAxis] + ')', r.eo],
+          [seg(r.eoPos, midPos), (drmAt(midPos) || 'RZP')
+             + (r.waGrp != null && WA_GROUPS[r.waGrp] ? ' ' + WA_GROUPS[r.waGrp].rzp.split(' ')[1] : ''), r.mid],
+          [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
+        ],
+  };
+}
+//{ AX };
+
+
+
+const GOALS = [
+  { id:'DR',    label:'DR',        def:11, max:14 },
+  { id:'fe1s',  label:'DR-1s',     def:7,  max:10 },
+  { id:'fe2s',  label:'DR-2s',     def:5,  max:10 },
+  { id:'fe3s',  label:'DR-3s',     def:5,  max:10 },
+  { id:'pseudo',label:'pseudo DR', def:9,  max:11 },
+  { id:'0c2e',  label:'DR-0c2e',   def:6,  max:9 },
+  { id:'0c4e',  label:'DR-0c4e',   def:6,  max:9 },
+  { id:'0c8e',  label:'DR-0c8e',   def:5,  max:9 },
+];
+
+// ---- per-HTR-subset move limits ---------------------------------------------------
+// A DR is only kept when its own subset allows its length.  The limit is cumulative
+// from the scramble, like every other limit here.  Keys are either a bare subset name
+// or a name with an edge count ('4a1,4e'), the latter overriding the former.
+const SUBSETS = ['0c0','0c3','0c4','2c3','2c4','2c5',
+                 '4a1','4a2','4a3','4a4','4b2','4b3','4b4','4b5'];
+const SUB_EDGES = [0, 2, 4, 6, 8];
+const SUB_DEF = {
+  '0c0':11, '0c3':10, '0c4':10,
+  '2c3':11, '2c4':10, '2c5':9,
+  '4a1':11, '4a2':11, '4a3':11, '4a4':10,
+  '4b2':11, '4b3':11, '4b4':10, '4b5':9,
+  '4a1,4e':11,
+};
+const SUB_MAX = 13;                      // highest value the sliders offer
+// limit that applies to one result
+function subLimit(lim, name, edges){
+  if(!lim || !name) return Infinity;
+  const k = lim[name + ',' + edges + 'e'];
+  if(k != null) return k;
+  return lim[name] != null ? lim[name] : Infinity;
+}
+// deepest length any variant of this subset may reach, which is what the corner gate
+// has to go by - the gate only sees corners, so an edge override still opens the subset
+function subCeil(lim, name){
+  let m = lim[name] != null ? lim[name] : -Infinity;
+  for(const e of SUB_EDGES){
+    const v = lim[name + ',' + e + 'e'];
+    if(v != null && v > m) m = v;
+  }
+  return m;
+}
+
+
+// canonical written form:  normal moves, then the inverse side in brackets
+function fmt(x){
+  const n = x.nm.length ? x.nm.join(' ') : '';
+  const i = x.im.length ? '(' + x.im.join(' ') + ')' : '';
+  return [n, i].filter(Boolean).join(' ') || '.';
+}
+
+// Attach the stage breakdown and the optimal finish to every DR result that can be read.
+// The optimal finish depends only on the DR state, not on any stage setting, so cache it
+// on the node: re-reading a stored search under new limits then costs almost nothing.
+// ---- pseudo DR: reading from an EO, and the shortest finish ----------------------
+// A pseudo DR on colour axis a with layer L lies in  DR_a . g . G_L , where g is the layer's
+// generator and G_L the group that keeps the layer (quarter turns on L, every half turn).
+// So it is finished in three parts: moves of G_L, a bridge that undoes a sign pattern of g,
+// and an optimal DR finish.  Every pseudo DR starts on a bridge already (the coordinate of
+// the state is one of the bridge targets), and a few G_L moves in front open up other DR
+// states whose finish can be shorter - that is what the first part is searched for.
+//
+// The search runs on the finish length: every candidate DR state is tried with a cap equal
+// to the length still allowed, so the phase-2 solver never runs deeper than it has to.
+// No slack is left for a cancellation between the bridge and the finish: a merged move is
+// the same solution as another sign pattern of the bridge, which is enumerated anyway.
+const PS_FRAME = {};
+function psFrame(a, Labs){
+  const key = a + '|' + Labs;
+  if(PS_FRAME[key]) return PS_FRAME[key];
+  // the generators are written in the UD frame and rotGen swaps UD with the colour axis,
+  // so the layer index goes through the same swap
+  const L = a === 0 ? Labs : (a === 1 ? [1,0,2][Labs] : [2,1,0][Labs]);
+  const mv0 = [];
+  for(const f of FACES3[L]) mv0.push(f, f + '2', f + "'");
+  for(const f of ['U','R','F','D','L','B']) if(!FACES3[L].includes(f)) mv0.push(f + '2');
+  const mv = a === 0 ? mv0 : mv0.map(m => rotGen([m], a)[0]);
+  const gen = C.parseScramble(PSEUDO_GEN[L]);
+  const g = a === 0 ? gen : rotGen(gen, a);
+  // target coordinate -> the bridges that turn a state with that coordinate into a DR
+  const target = new Map();
+  for(let mask = 0; mask < (1 << g.length); mask++){
+    const v = g.map((m, i) => (mask >> i & 1) ? C.invertSeq([m])[0] : m);
+    const k = coordOf(C.applySeq(C.initState(), v), a).join(',');
+    if(!target.has(k)) target.set(k, []);
+    target.get(k).push(C.invertSeq(v));
+  }
+  const mvIdx = mv.map(m => MOVES.indexOf(m));
+  // distance to the nearest bridge target on two coordinate pairs, under G_L only
+  const { eoT, coT, cbT } = tables(a);
+  const bfs = (nA, nB, tA, tB, seeds) => {
+    const N = nA * nB, d = new Uint8Array(N).fill(255), q = new Int32Array(N);
+    let h = 0, t = 0;
+    for(const x of seeds) if(d[x] === 255){ d[x] = 0; q[t++] = x; }
+    while(h < t){ const x = q[h++], A = (x / nB) | 0, B = x % nB, nd = d[x] + 1;
+      for(const i of mvIdx){ const y = tA[i][A] * nB + tB[i][B];
+        if(d[y] === 255){ d[y] = nd; q[t++] = y; } } }
+    return d;
+  };
+  const tg = [...target.keys()].map(x => x.split(',').map(Number));
+  const EB = bfs(2048, 495, eoT, cbT, tg.map(([e, , b]) => e * 495 + b));
+  const CB = bfs(2187, 495, coT, cbT, tg.map(([, c, b]) => c * 495 + b));
+  return (PS_FRAME[key] = { mvIdx, target, EB, CB });
+}
+const BRIDGE_ST = new Map();
+function bridgeState(q){
+  const k = q.join(' ');
+  let v = BRIDGE_ST.get(k);
+  if(!v){ v = C.applySeq(C.initState(), q); BRIDGE_ST.set(k, v); }
+  return v;
+}
+// shortest finish from a pseudo DR state, the first part searched up to K moves.
+// capF is the longest finish worth finding (a shorter route already exists otherwise).
+function psFinish(node, a, Labs, K, capF, qt){
+  const { mvIdx, target, EB, CB } = psFrame(a, Labs);
+  const { eoT, coT, cbT } = tables(a);
+  const [e0, c0, b0] = coordOf(node, a);
+  const OPPF = { U:'D', D:'U', R:'L', L:'R', F:'B', B:'F' };
+  const cand = [], seen = new Set(), path = [];
+  // The full state is carried along the walk (one move per step) and each bridge is
+  // applied as one precomputed permutation, instead of replaying path + bridge from the
+  // start for every hit - the hits run to about a million per scramble.
+  const addHit = (st, qs) => {
+    for(const q of qs){
+      const raw = path.length + q.length;
+      if(raw > capF) continue;
+      const dom = S.toDomino(S.compose(st, bridgeState(q)), a);
+      const fc = S.finishCoords(dom);
+      if(raw + fc.lb > capF) continue;
+      const k = fc.cpi + ',' + fc.uei + ',' + fc.sei + '|' + raw;
+      if(seen.has(k)) continue;
+      seen.add(k);
+      cand.push({ p1: path.concat(q), dom, lb: fc.lb, raw });
+    }
+  };
+  const dfs = (st, e, c, b, rem, lf) => {
+    const qs = target.get(e + ',' + c + ',' + b);
+    if(qs) addHit(st, qs);
+    if(rem === 0 || Math.max(EB[e * 495 + b], CB[c * 495 + b]) > rem) return;
+    for(const i of mvIdx){
+      const f = MOVES[i][0];
+      if(f === lf || (OPPF[lf] === f && f > lf)) continue;
+      path.push(MOVES[i]);
+      dfs(C.applyMove(st, MOVES[i]), eoT[i][e], coT[i][c], cbT[i][b], rem - 1, f);
+      path.pop();
+    }
+  };
+  dfs(node, e0, c0, b0, K, '');
+  if(!cand.length) return null;
+  let lo = Infinity;
+  for(const x of cand) if(x.raw + x.lb < lo) lo = x.raw + x.lb;
+  for(let T = lo; T <= capF; T++){
+    let best = null;
+    for(const x of cand){
+      if(x.raw + x.lb > T) continue;
+      // every candidate was already tried at each smaller T it qualified for, so only the
+      // one new depth is searched (not all depths again, as a plain cap would)
+      const r = S.solveFinish(x.dom, 1, T - x.raw, T - x.raw, S.qtCap(x.dom, qt));
+      if(r.len < 0) continue;
+      const fin = S.fromDomino(r.sols[0], a);
+      if(!best || x.raw + r.len < best.len)
+        best = { len: x.raw + r.len, toDR: x.p1, fin, drAxis: a };
+    }
+    if(best) return best;
+  }
+  return null;
+}
+// The best pseudo DR route: EO on the axis the pseudo DR keeps, no quarter turn on that
+// axis after the EO is done, then the shortest finish.  Only the single best is returned.
+// Finishes are cached on the rows (as an exact result, or as "nothing up to this length"),
+// so re-reading with other limits only computes what was never needed before.
+// ---------- DR-Xs finish: slice fix to a genuine DR, then an optimal finish ----------
+// The DR-Xs state is read in the normal frame (inverse moves as premoves).  The slice fix
+// is the DR-fe one: setup moves in the build face's domino group, then a slice pair, once
+// per slice.  It may sit on either side: on the inverse side it is found on the inverted
+// state and written in parentheses.  Each genuine DR it reaches gets the same finish as
+// the DR tab (an optimal finish, the shortest HTR among those, counting both sides), and
+// the shortest total wins.  Cached on the row.
+const FE_TYPES = { fe1s:'DR-1s', fe2s:'DR-2s', fe3s:'DR-3s' };
+// ---------- reading a DR-Xs as Slice EO -> RZP-Xs -> DR-Xs ----------
+// A DR-Xs (colour axis d, built on face b, slice EO judged on axis e) is read the way an
+// EDH solution is: a trigger at the end of one side, the RZP-Xs before it, the slice EO
+// before that.  Slice EO, RZP-Xs and DR-Xs are not NISS invariant, so the whole reading
+// is done in one frame: the normal state, or the inverse state with the sides swapped
+// (frame moves A after the scramble, premoves B before it).  Every boundary is checked
+// on the cube in that frame:
+//  - the trigger: the tail of A or B spells an enabled trigger, and the cube right before
+//    it shows that trigger's RZP-Xs class (D.drmFe) on some build face b'.  A face pair
+//    such as R L' moves the build face (it is a slice plus a rotation), so the class is
+//    read on every face, not only on the face the DR-Xs ends on;
+//  - the RZP-Xs: the last quarter turn off the b' axis before the trigger on each side,
+//    showing the same class, so only moves that keep the class come between;
+//  - the slice EO: the last quarter turn on the e axis before the RZP-Xs on each side
+//    (a half turn on that axis right before it is moved after it, as for the EO of the
+//    DR routes), or an earlier one when every later e-axis quarter turn keeps the slice
+//    EO (an EO-altering RZP move), with the four d-slice edges uniform there and at the
+//    RZP-Xs.
+// Besides the DR triggers, the DR-Xs ones that turn the e axis are allowed (F R F, the
+// sledge, B U' B' R, and the 7c8e ones); their class is read the same way.
+const XS_FE_TRIGGERS = ['F R F', "F' R F", "R' F R F'", "B U' B' R", "F R U' L",
+                        'R F2 R U R L', 'R U2 R U R L', 'R U L2 D R L', 'R D F2 D B F'];
+const XS_FE_CLASS = XS_FE_TRIGGERS.map(t => {
+  const m = D.drmFe(C.applySeq(C.initState(), C.invertSeq(t.split(' '))), 0, 0);
+  return m.c + 'c' + m.e + 'e';
+});
+const XS_CACHE = {};
+// spelling -> set of RZP-Xs classes, for the enabled DR triggers and DR-Xs triggers
+function xsTriggerMap(trg, feTrg){
+  const key = (trg ? trg.map(x => x ? 1 : 0).join('') : 'all') + '|'
+            + (feTrg ? feTrg.map(x => x ? 1 : 0).join('') : 'all');
+  if(XS_CACHE[key]) return XS_CACHE[key];
+  const map = new Map();
+  const add = (t, cls) => {
+    const base = t.split(' ');
+    for(const sy of SYMS){
+      const mv = base.map(m => { let amt = C.MOVE_AMT[m];
+        if(sy.mirror && amt !== 2) amt = 4 - amt; return C.mkMove(sy.map[m[0]], amt); });
+      for(const f of commutedForms(mv)){
+        const s = map.get(f); if(!s) map.set(f, new Set([cls])); else s.add(cls); }
+    }
+  };
+  TRIGGERS.forEach((grp, gi) => { if(trg && !trg[gi]) return; for(const t of grp) add(t, TRIGGER_DRM[gi]); });
+  XS_FE_TRIGGERS.forEach((t, i) => { if(feTrg && !feTrg[i]) return; add(t, XS_FE_CLASS[i]); });
+  const lens = [...new Set([...map.keys()].map(k => k.split(' ').length))].sort((a, b) => b - a);
+  return (XS_CACHE[key] = { map, lens });
+}
+const XS_SLICE = ['E', 'M', 'S'];
+// seoNiss: the slice EO may use both sides; rzpNiss: the RZP-Xs may add moves on both
+// sides; drStep: the DR-Xs limit counts the moves after the RZP-Xs (drS, by family)
+const XS_DEF = { seo: 2, rzpStep: true, rzp: 4, rzpS: 2, trg: null, feTrg: null,
+                 seoNiss: true, rzpNiss: false, drStep: false, drS: null };
+// pieces outside the d slice that are flipped on axis e (the Y of EO-XsYd)
+function xsY(st, d, e){
+  let n = 0;
+  for(let p = 0; p < 12; p++) if(!C.IN_SLICE[d][st.ep[p]] && st.eo[e][p]) n++;
+  return n;
+}
+function xsRead(x, scramble, lim){
+  const L = Object.assign({}, XS_DEF, lim || {});
+  const type = FE_TYPES[x.goal] || x.type;
+  if(!type) return null;
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const T = xsTriggerMap(L.trg, L.feTrg);
+  let best = null;
+  for(const f of ['n', 'i']){
+    const Xf = f === 'n' ? X0 : S.invert(X0);
+    const A0 = f === 'n' ? x.nm : x.im, B0 = f === 'n' ? x.im : x.nm;
+    const memo = new Map();
+    const stAt = (A, B, a, b) => {
+      const k = A.join(' ') + '|' + B.join(' ') + '|' + a + ',' + b;
+      let v = memo.get(k);
+      if(!v){ v = S.compose(S.invert(C.applySeq(C.initState(), B.slice(0, b))), C.applySeq(Xf, A.slice(0, a)));
+              memo.set(k, v); }
+      return v;
+    };
+    const end = stAt(A0, B0, A0.length, B0.length);
+    // every (d, e, b) the end state is this DR-Xs type on
+    const reads = [];
+    for(let d = 0; d < 3; d++) for(let e = 0; e < 3; e++){
+      if(e === d) continue;
+      for(let b = 0; b < 3; b++){ const c = P.classifyFor(end, d, e, b); if(c && c.type === type) reads.push({ d, e, b }); }
+    }
+    if(!reads.length) continue;
+    const lastOff = (seq, upto, ax) => {
+      for(let k = upto - 1; k >= 0; k--) if(C.MOVE_AMT[seq[k]] !== 2 && C.FACE_AXIS[seq[k][0]] !== ax) return k + 1;
+      return 0;
+    };
+    // end positions of the quarter turns on the given axes
+    const qtsOn = (seq, upto, axes) => { const o = [];
+      for(let k = 0; k < upto; k++) if(C.MOVE_AMT[seq[k]] !== 2 && axes.includes(C.FACE_AXIS[seq[k][0]])) o.push(k + 1);
+      return o; };
+    for(const { d, e, b } of reads){
+      for(const side of [0, 1]){
+        const seq = side ? B0 : A0;
+        for(const Ln of T.lens){
+          if(Ln > seq.length) continue;
+          const cl = T.map.get(seq.slice(seq.length - Ln).join(' '));
+          if(!cl) continue;
+          const cut = side ? [A0.length, B0.length - Ln] : [A0.length - Ln, B0.length];
+          for(let b2 = 0; b2 < 3; b2++){
+            const m = D.drmFe(stAt(A0, B0, cut[0], cut[1]), d, b2), want = m.c + 'c' + m.e + 'e';
+            if(want === '0c0e' || !cl.has(want)) continue;
+            // Moves that keep the RZP-Xs class: half turns, and quarter turns on the build
+            // axis after the scramble - but before it (premoves) the colour axis takes that
+            // role when the build is shifted (b' != d); inverting swaps the two axes.
+            const freeB = b2 === d ? b2 : d;
+            const rp = [lastOff(A0, cut[0], b2), lastOff(B0, cut[1], freeB)];
+            const mr = D.drmFe(stAt(A0, B0, rp[0], rp[1]), d, b2);
+            if(mr.c + 'c' + mr.e + 'e' !== want) continue;
+            if(!FE.sEO(stAt(A0, B0, rp[0], rp[1]), d, e)) continue;
+            // the slice EO boundary: the latest move that can change the slice EO on each
+            // side by default, an earlier one when the later ones all keep it.  After the
+            // scramble only e-axis quarter turns can; before it (premoves) quarter turns on
+            // both axes other than d can.
+            const c = 3 - d - e;
+            const qa = [0].concat(qtsOn(A0, rp[0], [e])), qb = [0].concat(qtsOn(B0, rp[1], [e, c]));
+            const cands = [];
+            for(const i of qa) for(const j of qb) cands.push([i, j]);
+            cands.sort((u, v) => (u[0] + u[1]) - (v[0] + v[1]));
+            if(!L.seoNiss) for(let k = cands.length - 1; k >= 0; k--) if(cands[k][0] && cands[k][1]) cands.splice(k, 1);
+            let ep = null;
+            for(const [i, j] of cands){
+              if(!FE.sEO(stAt(A0, B0, i, j), d, e)) continue;
+              let ok = true;
+              for(const k of qa) if(ok && k > i && !FE.sEO(stAt(A0, B0, k, j), d, e)) ok = false;
+              for(const k of qb) if(ok && k > j && !FE.sEO(stAt(A0, B0, rp[0], k), d, e)) ok = false;
+              if(ok){ ep = [i, j]; break; }
+            }
+            if(!ep) continue;
+            // a half turn on the same axis right before the slice EO's last quarter turn is
+            // written after it, so the slice EO ends on its quarter turn
+            const axAt = (seq, p) => C.FACE_AXIS[seq[p - 1][0]];
+            const A = ep[0] ? rotateStage(A0, axAt(A0, ep[0]), ep[0]) : A0;
+            const B = ep[1] ? rotateStage(B0, axAt(B0, ep[1]), ep[1]) : B0;
+            const ep2 = [ep[0] ? Math.max(0, lastQT(A, axAt(A0, ep[0]), ep[0])) : 0,
+                         ep[1] ? Math.max(0, lastQT(B, axAt(B0, ep[1]), ep[1])) : 0];
+            const eo = ep2[0] + ep2[1], rz = rp[0] + rp[1];
+            if(eo > L.seo) continue;
+            if(!L.seoNiss && ep2[0] && ep2[1]) continue;
+            if(L.rzpStep ? rz - eo > L.rzpS : rz > L.rzp) continue;
+            if(!L.rzpNiss && rp[0] > ep2[0] && rp[1] > ep2[1]) continue;
+            if(L.drStep && L.drS && L.drS[x.goal] != null
+               && A0.length + B0.length - rz > L.drS[x.goal]) continue;
+            const sEOst = stAt(A, B, ep2[0], ep2[1]);
+            const r = { f, d, e, b, b2, freeB, A, B, ep: ep2, rp, cut, cls: want, trig: seq.slice(seq.length - Ln).join(' '),
+                        trigSide: side, eo, rzp: rz, mis: FE.sEO(sEOst, d, e) < 0, Y: xsY(sEOst, d, e) };
+            if(!best || r.eo < best.eo || (r.eo === best.eo && (r.rzp < best.rzp
+               || (r.rzp === best.rzp && Ln > best.trig.split(' ').length)))) best = r;
+          }
+        }
+      }
+    }
+  }
+  if(!best) return null;
+  // back to the written sides: in the inverse frame A is the inverse side
+  const nm = best.f === 'n' ? best.A : best.B, im = best.f === 'n' ? best.B : best.A;
+  const pos = p => best.f === 'n' ? p : [p[1], p[0]];
+  const seg = (a, b) => {
+    const n = nm.slice(a[0], b[0]).join(' '), i = im.slice(a[1], b[1]).join(' ');
+    return [n, i ? '(' + i + ')' : ''].filter(Boolean).join(' ') || '.';
+  };
+  const E = pos(best.ep), R = pos(best.rp), Z = [nm.length, im.length];
+  return { ...best, nm, im,
+    // the slice EO is written in EO-XsYd form: 0s (or 4s when misoriented) and the bad
+    // DR-layer edges Y, which decide the X of the DR-Xs (see the DR-Xs laws)
+    lines: [[seg([0, 0], E), 'sEO ' + (best.mis ? 4 : 0) + 's' + best.Y + 'd (' + AX[best.e] + ', '
+                            + XS_SLICE[best.d] + '-slice)', best.eo],
+            [seg(E, R), 'RZP-Xs ' + best.cls, best.rzp],
+            [seg(R, Z), null, nm.length + im.length]] };
+}
+function feReading(st, type){
+  for(let d = 0; d < 3; d++) for(let e = 0; e < 3; e++){
+    if(e === d) continue;
+    for(let b = 0; b < 3; b++){
+      const c = P.classifyFor(st, d, e, b);
+      if(c && c.type === type) return { d, e, b };
+    }
+  }
+  return null;
+}
+// most moves a side's end can lose against the finish that follows it: its last block
+// on one axis, a quarter turn merging (1), a half turn cancelling (2); a block of half
+// turns only could cancel on past it, so it gets no bound
+function feSave(seq){
+  if(!seq.length) return 0;
+  const ax = C.FACE_AXIS[seq[seq.length - 1][0]]; let v = 0, qt = false;
+  for(let k = seq.length - 1; k >= 0 && C.FACE_AXIS[seq[k][0]] === ax; k--){
+    if(C.MOVE_AMT[seq[k]] === 2) v += 2; else { v += 1; qt = true; } }
+  return qt ? v : 99;
+}
+// ---- the exact optimum of a DR-Xs row needs a bound on (rest of fix + finish) ----
+// The fewest moves that solve the corners alone (any of the 18 moves; 40320 x 2187 =
+// 88 million states, about 7 s and 88 MB, built on first use): whatever the rest of the
+// fix and the finish are, together they solve the corners of the state they start from.
+let CDIST = null, CPM = null, CTM = null;
+const FACT8 = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
+function cpIdx(p){ let r = 0; for(let i = 0; i < 8; i++){ let c = 0; for(let j = i + 1; j < 8; j++) if(p[j] < p[i]) c++; r += c * FACT8[7 - i]; } return r; }
+function ctIdx(o){ let r = 0; for(let i = 0; i < 7; i++) r = r * 3 + o[i]; return r; }
+function buildCDist(){
+  if(CDIST) return CDIST;
+  const NM = MOVES.length;
+  CPM = new Uint16Array(40320 * NM); CTM = new Uint16Array(2187 * NM);
+  const st = C.initState();
+  for(let r = 0; r < 40320; r++){
+    const a = [0, 1, 2, 3, 4, 5, 6, 7], p = []; let q = r;
+    for(let i = 0; i < 8; i++){ const f = FACT8[7 - i], k = Math.floor(q / f); q %= f; p.push(a.splice(k, 1)[0]); }
+    const s0 = C.initState(); for(let i = 0; i < 8; i++) s0.cp[i] = p[i];
+    for(let m = 0; m < NM; m++) CPM[r * NM + m] = cpIdx(C.applyMove(s0, MOVES[m]).cp);
+  }
+  for(let r = 0; r < 2187; r++){
+    const s0 = C.initState(); let q = r, sum = 0;
+    for(let i = 6; i >= 0; i--){ s0.co[i] = q % 3; q = Math.floor(q / 3); sum += s0.co[i]; }
+    s0.co[7] = (3 - sum % 3) % 3;
+    for(let m = 0; m < NM; m++) CTM[r * NM + m] = ctIdx(C.applyMove(s0, MOVES[m]).co);
+  }
+  const N = 40320 * 2187, D = new Uint8Array(N).fill(255);
+  D[cpIdx(st.cp) * 2187 + ctIdx(st.co)] = 0;
+  for(let d = 0, more = true; more; d++){
+    more = false;
+    for(let i = 0; i < N; i++){
+      if(D[i] !== d) continue;
+      const pp = (i / 2187) | 0, tw = i - pp * 2187;
+      for(let m = 0; m < NM; m++){
+        const j = CPM[pp * NM + m] * 2187 + CTM[tw * NM + m];
+        if(D[j] === 255){ D[j] = d + 1; more = true; }
+      }
+    }
+  }
+  return (CDIST = D);
+}
+const cornerDist = st => CDIST[cpIdx(st.cp) * 2187 + ctIdx(st.co)];
+
+// How far the slice fix may go (the DR-Xs settings):
+//   { mode: 'len', len }            fixes of at most len moves
+//   { mode: 'plus', plus, sep }     the shortest fix + plus; sep: each side its own shortest
+//   { mode: 'none' }                no limit: the row's optimum through any fix
+const FX_DEF = { mode: 'plus', plus: 2, sep: true, len: 7 };
+// The slice fixes of a row and a lower bound on each one's total, cached on the row: the
+// fixes are cheap next to the optimal finishes, so a caller that finishes many rows reads
+// every row's bound first and finishes the hopeful ones first.  Every fix within the
+// limit is enumerated (nothing is kept back), one per DR state at its shortest.
+function fePool(x, scramble, goal, fx = FX_DEF){
+  const fk = scramble + '|' + JSON.stringify(fx);
+  if(x.__fp && x.__fp.key === fk) return x.__fp;
+  const type = FE_TYPES[goal || x.goal];
+  const X = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const Z = frameNode(X, x.nm, x.im);
+  const sides = [];
+  for(const onI of [false, true]){
+    const st = onI ? S.invert(Z) : Z;
+    const rd = type && feReading(st, type);
+    if(rd) sides.push({ onI, st, rd });
+  }
+  const collect = (sd, maxCost) => {
+    const cand = [], seen = new Map();
+    DR.feScanAll(sd.st, sd.rd.e, sd.rd.b, type, sd.rd.d, maxCost, (seq, axis, len, dom) => {
+      const key = axis + '|' + dom.cp.join(',') + '|' + dom.ep.join(',');
+      const old = seen.get(key);
+      if(old !== undefined && cand[old].len <= len) return;
+      if(old !== undefined){ cand[old] = { seq, axis, len }; return; }
+      seen.set(key, cand.length); cand.push({ seq, axis, len });
+    }, () => false);
+    return cand;
+  };
+  const FIX_TOP = 12;                     // the shortest fix is looked for this far at most
+  const lists = new Map();
+  if(fx.mode === 'len'){
+    for(const sd of sides) lists.set(sd, collect(sd, fx.len));
+  } else {
+    // 'plus', and the start of 'none' (its exact pass comes in feFinish): the shortest
+    // fix of each side, by depth
+    const plus = fx.mode === 'plus' ? fx.plus : 2, sep = fx.mode === 'plus' ? fx.sep : true;
+    const mins = new Map();
+    for(const sd of sides){
+      for(let L = 2; L <= FIX_TOP; L++){
+        const c = collect(sd, L);
+        if(c.length){ mins.set(sd, L); lists.set(sd, c); break; }
+      }
+    }
+    const all = [...mins.values()], gmin = all.length ? Math.min(...all) : 99;
+    for(const sd of sides){
+      if(!mins.has(sd)) continue;
+      const top = (sep ? mins.get(sd) : gmin) + plus;
+      if(top < mins.get(sd)) { lists.delete(sd); continue; }   // past its own shortest
+      if(top > mins.get(sd)) lists.set(sd, collect(sd, top));
+    }
+  }
+  const pool = [];
+  for(const sd of sides){
+    const cand = lists.get(sd);
+    if(!cand) continue;
+    for(const c of cand) pool.push(feEntry(x, X, sd.onI, sd.st, c, pool.length));
+  }
+  pool.sort((u, v) => u.lb - v.lb || u.k - v.k);
+  return (x.__fp = { key: fk, X, Z, sides, type, pool, lb: pool.length ? pool[0].lb : 99 });
+}
+// one fix as a finishing candidate: its DR, the moves so far and a bound on the total
+function feEntry(x, X, onI, st, c, k){
+  const fixSt = C.applySeq(st, c.seq);
+  const drSt = onI ? S.invert(fixSt) : fixSt;
+  const fixN = onI ? [] : c.seq, fixI = onI ? c.seq : [];
+  const sn = reduce(x.nm.concat(fixN)), si = reduce(x.im.concat(fixI));
+  const dom = S.toDomino(drSt, c.axis);
+  const base = sn.length + si.length - feSave(sn) - feSave(si);
+  return { onI, c, drSt, fixN, fixI, dom, base, lb: base + S.finishLB(dom), k };
+}
+// cap: only a total of at most cap is wanted (the caller's best so far + 1); a row that
+// cannot get there gives null.  The rows that can are finished exactly as before.
+function feFinish(x, scramble, goal, fx = FX_DEF, qt = null, cap = Infinity){
+  if(x.__ff !== undefined) return x.__ff;
+  const P0 = fePool(x, scramble, goal, fx);
+  const { X } = P0;
+  let best = null;
+  // The finish is an optimal one, so the candidates go in order of a lower bound on their
+  // total; one that cannot beat the best so far is dropped on that bound, then on its
+  // exact finish length, before it is routed.
+  const run = pool => { let iE = 0;
+  for(const e of pool){
+    prSet(iE++ / pool.length);
+    const { onI, c, drSt, fixN, fixI, dom } = e;
+    const qc = S.qtCap(dom, qt);
+    let fl = -1;
+    if(e.lb > cap) break;
+    if(best && e.lb >= best.total) break;
+    // only a finish that can still beat the best (and stay within the cap) is worth finding
+    const top = Math.min(best ? best.total - 1 : Infinity, cap) - e.base;
+    if(top < Infinity){
+      fl = S.finishLen(dom, top, qc);
+      if(fl < 0) continue;
+    }
+    {
+      const r = S.htrFinish(dom, 4, 300, fl, qc);
+      if(!r) continue;
+      const hn = S.fromDomino(r.nm, c.axis), hi = S.fromDomino(r.im, c.axis),
+            hfin = S.fromDomino(r.fin, c.axis);
+      const lin = reduce(x.nm.concat(fixN, hn, hfin, C.invertSeq(hi),
+                                     C.invertSeq(fixI), C.invertSeq(x.im)));
+      if(best && lin.length >= best.total) continue;
+      // the linear solution has to solve the scramble
+      const chk = C.applySeq(X, lin);
+      let ok = true;
+      for(let q = 0; q < 12 && ok; q++) if(chk.ep[q] !== q || chk.eo[0][q]) ok = false;
+      for(let q = 0; q < 8 && ok; q++) if(chk.cp[q] !== q || chk.co[q] !== 0) ok = false;
+      if(!ok) continue;
+      const drLen = reduce(x.nm.concat(fixN)).length + reduce(x.im.concat(fixI)).length;
+      best = { total: lin.length, lin, onI, fix: c.seq, drLen, axis: c.axis,
+               sub: htrOf(drSt, c.axis), hf: { nm: hn, im: hi, fin: hfin, htr: r.htr } };
+    }
+  } };
+  run(P0.pool);
+  // No limit: every fix that can still beat the best (or reach the cap), whatever its
+  // length.  A branch stops when even its corners cannot be solved in time: the moves so
+  // far + the corner distance of the state it has reached, less what the joints can
+  // cancel (the row's last block against the fix, 2 a move, at most 2 on the slice against
+  // the finish (a slice move never cancels outright, or the state before it was a DR
+  // already), and the other side's last block against the finish).
+  if(fx.mode === 'none'){
+    const T = Math.min(best ? best.total - 1 : Infinity, cap);
+    if(T < Infinity){
+      buildCDist();
+      const blk = seq => { if(!seq.length) return 0; const ax = C.FACE_AXIS[seq[seq.length - 1][0]];
+        let n = 0; for(let k = seq.length - 1; k >= 0 && C.FACE_AXIS[seq[k][0]] === ax; k--) n++; return n; };
+      const extra = [];
+      for(const sd of P0.sides){
+        const A = sd.onI ? x.im : x.nm, B = sd.onI ? x.nm : x.im;
+        const fixed = A.length + B.length - 2 * blk(A) - 2 - 2 * blk(B);
+        const seen = new Map();
+        DR.feScanAll(sd.st, sd.rd.e, sd.rd.b, P0.type, sd.rd.d, T - fixed, (seq, axis, len, dom) => {
+          const key = axis + '|' + dom.cp.join(',') + '|' + dom.ep.join(',');
+          const old = seen.get(key);
+          if(old !== undefined && old <= len) return;
+          seen.set(key, len);
+          const e = feEntry(x, X, sd.onI, sd.st, { seq, axis, len }, extra.length);
+          if(e.lb <= T) extra.push(e);
+        }, (st, cost) => fixed + cost + cornerDist(st) > T);
+      }
+      extra.sort((u, v) => u.lb - v.lb || u.k - v.k);
+      run(extra);
+    }
+  }
+  if(best){
+    // An HTR move on the side of the fix that lands on the fix's last face (F B' then F2)
+    // is folded into the fix: F B' F2 is the slice F' B', the DR it reaches is just as
+    // much a DR (the HTR move is a DR move), and the lines then add up move for move.
+    {
+      const fix = best.fix.slice(), h = best.onI ? best.hf.im : best.hf.nm;
+      const opp = { U:'D', D:'U', R:'L', L:'R', F:'B', B:'F' };
+      while(h.length && fix.length){
+        const m = h[0], n = fix.length;
+        let k = -1;
+        if(fix[n - 1][0] === m[0]) k = n - 1;
+        else if(n >= 2 && fix[n - 1][0] === opp[m[0]] && fix[n - 2][0] === m[0]) k = n - 2;
+        if(k < 0) break;
+        const t = (C.MOVE_AMT[fix[k]] + C.MOVE_AMT[m]) % 4;
+        if(t) fix[k] = C.mkMove(m[0], t); else fix.splice(k, 1);
+        h.shift();
+      }
+      if(fix.length !== best.fix.length || fix.some((m, i) => m !== best.fix[i])){
+        best.fix = fix;
+        const fixN = best.onI ? [] : fix, fixI = best.onI ? fix : [];
+        best.drLen = reduce(x.nm.concat(fixN)).length + reduce(x.im.concat(fixI)).length;
+        best.sub = htrOf(frameNode(X, x.nm.concat(fixN), x.im.concat(fixI)), best.axis);
+      }
+    }
+    // written like the DR tab: the shorter HTR side first, the finish on the longer side;
+    // with no HTR moves the finish stays on the side of the slice fix
+    const par = a => a.length ? '(' + a.join(' ') + ')' : '';
+    best.fixText = best.onI ? par(best.fix) : best.fix.join(' ');
+    const fw = finWrite(best.hf, best.onI);
+    best.finText = fw.finText; best.htrText = fw.htrText; best.restText = fw.restText; best.htrMoves = fw.htrLen;
+  }
+  x.__ff = best;
+  delete x.__fp;
+  return best;
+}
+
+const PS_K = 4;
+const PS_BUDGET = 2500;   // ms for the 3-move finishing pass
+const PS_BUDGET0 = 1500;  // ms for the 1-move ranking pass
+const PS_CAND_MAX = 3000; // candidates kept from the EO-first search
+// ---- pseudo DR reached through an EO ----
+// A pseudo DR (colour a, layer L) shows a normal EO on axis 3-a-L and an EO-0s8d on axis L
+// when L != a; when L == a it has no normal EO, only an EO-0s8d around slice a on both
+// other axes.  The route is searched in that order: every EO and EO-0s8d of up to the EO
+// limit (NISS splits allowed), then the pseudo DR from it on one side without a quarter
+// turn on the EO axis - so the EO flags stay as they are, exactly as in EO -> DR.
+const CANON_SEQ = {};
+function canonSeqs(E){
+  if(CANON_SEQ[E]) return CANON_SEQ[E];
+  const OPPF = { U:'D', D:'U', R:'L', L:'R', F:'B', B:'F' };
+  const by = [[[]]];
+  for(let n = 1; n <= E; n++){
+    const out = [];
+    for(const sq of by[n - 1]){
+      const lf = sq.length ? sq[sq.length - 1][0] : '';
+      for(const m of C.MOVES){
+        const f = m[0];
+        if(f === lf || (lf && OPPF[lf] === f && f > lf)) continue;
+        out.push(sq.concat([m]));
+      }
+    }
+    by.push(out);
+  }
+  return (CANON_SEQ[E] = by);
+}
+function pseudoStaged(X0, lim, stageMax, totMax){
+  // separate limits for the two EOs: lim.eoN / lim.nissN (normal EO), lim.eo0 / lim.niss0
+  // (EO-0s8d); 'NISS during step' off means that EO uses one side only
+  const LN = psLim(lim);
+  const E = Math.min(Math.max(LN.eoN, LN.eo0), 4), by = canonSeqs(E), out = [], seen = new Set();
+  const TOP = psEoTop(LN);
+  // the axis of a side's last move if it is a quarter turn (-1 for a half turn)
+  const lastAx = sq => { const m = sq[sq.length - 1]; return C.MOVE_AMT[m] === 2 ? -1 : C.FACE_AXIS[m[0]]; };
+  const fwd = by.map(Ls => Ls.map(sq => C.applySeq(X0, sq)));
+  const pre = by.map(Ls => Ls.map(sq => S.invert(C.applySeq(C.initState(), sq))));
+  // roots by total length, so the shortest come first (0: the scramble is already there)
+  // a pair-ending normal EO past the EO limit: the side the EO is judged on (normal if it
+  // has moves) ends on the pair, the other side is any sequence
+  const fwdP = {}, preP = {};
+  const pairList = (n, inv) => { const L = pairSeqs(n), C2 = inv ? preP : fwdP;
+    if(!C2[n]) C2[n] = L.map(sq => inv ? S.invert(C.applySeq(C.initState(), sq)) : C.applySeq(X0, sq));
+    return [L, C2[n]]; };
+  for(let n = 0; n <= TOP; n++) for(let i = 0; i <= n; i++) for(const pv of [false, true]){
+    const j = n - i;
+    const both = i > 0 && j > 0;
+    let okN, ok0, Ln, Fn, Li, Pi;
+    if(!pv){
+      if(i > E || j > E) continue;
+      okN = i + j <= LN.eoN && (LN.nissN || !both); ok0 = i + j <= LN.eo0 && (LN.niss0 || !both);
+      Ln = by[i]; Fn = fwd[i]; Li = by[j]; Pi = pre[j];
+    } else {
+      if(n <= LN.eoN || n > LN.pair || (both && !LN.nissN)) continue;
+      okN = true; ok0 = false;
+      if(i){ if(i < 2 || j > E) continue; [Ln, Fn] = pairList(i, false); Li = by[j]; Pi = pre[j]; }
+      else { if(j < 2) continue; Ln = by[0]; Fn = fwd[0]; [Li, Pi] = pairList(j, true); }
+    }
+    if(!okN && !ok0) continue;
+    for(let u = 0; u < Ln.length; u++){
+      const nmS = Ln[u], qn = i ? lastAx(nmS) : null;
+      if(qn === -1) continue;
+      for(let v = 0; v < Li.length; v++){
+        const imS = Li[v], qi = j ? lastAx(imS) : null;
+        if(qi === -1) continue;
+        const root = S.compose(Pi[v], Fn[u]);
+        // which EOs end exactly here: each used side ends on a quarter turn on the EO axis
+        const kinds = [];
+        for(let e = 0; e < 3; e++){
+          if((qn !== null && qn !== e) || (qi !== null && qi !== e)) continue;
+          if(okN && C.eoSolved(root, e)) kinds.push({ e, k: -1 });
+          if(ok0) for(let k = 0; k < 3; k++) if(k !== e && eo0s8d(root, e, k)) kinds.push({ e, k });
+        }
+        if(!kinds.length) continue;
+        const rinv = S.invert(root);
+        const rem = Math.min(stageMax, totMax - i - j);
+        if(rem <= 0) continue;
+        for(const K of kinds){
+          const targets = K.k < 0
+            ? [0, 1, 2].filter(t => t !== K.e).map(a => ({ a, L: 3 - a - K.e }))
+            : [{ a: 3 - K.e - K.k, L: K.e }, { a: K.k, L: K.k }];
+          const ban = K.e;
+          for(const T of targets){
+            for(const side of [0, 1]){
+              // a scramble that already sits on an EO gives thousands of roots; the
+              // shortest candidates come from the shortest roots, which run first
+              if(out.length >= PS_CAND_MAX) return out;
+              // seen from the inverse side the colour axis and the layer swap places, so
+              // that scan looks for colour L
+              const sa = side ? T.L : T.a;
+              scanSide(side ? rinv : root, sa, prune(sa, 'pseudo'), rem, path => {
+                const nm = side ? nmS : nmS.concat(path), im = side ? imS.concat(path) : imS;
+                const node = S.compose(S.invert(C.applySeq(C.initState(), im)),
+                                       C.applySeq(X0, nm));
+                if(isPseudo(node, T.a) !== T.L) return;
+                const key = nm.join(' ') + '|' + im.join(' ');
+                if(seen.has(key)) return;
+                seen.add(key);
+                out.push({ nm, im, node, a: T.a, Lb: T.L, xa: K.e, k: K.k, ep: [i, j],
+                           eo: i + j, p: nm.length + im.length });
+              }, null, null, seedOf(side ? imS : nmS), ban);
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+// EO-0s8d on EO axis e around slice k: the four edges in slice k are good on axis e and
+// the other eight are all bad.
+function eo0s8d(st, e, k){
+  for(let p = 0; p < 12; p++){
+    const inK = C.IN_SLICE[k][p] ? true : false;
+    if(st.eo[e][p] ? inK : !inK) return false;
+  }
+  return true;
+}
+// the pseudo route's EO limits; the old { eo, nissEO } form still works for both kinds
+function psLim(lim){
+  return { eoN: lim.eoN != null ? lim.eoN : lim.eo, eo0: lim.eo0 != null ? lim.eo0 : lim.eo,
+           nissN: lim.nissN != null ? lim.nissN : !!lim.nissEO,
+           niss0: lim.niss0 != null ? lim.niss0 : !!lim.nissEO,
+           rzpOn: !!lim.rzpOn, rzp: lim.rzp != null ? lim.rzp : 5, rzpStep: !!lim.rzpStep,
+           rzpS: lim.rzpS != null ? lim.rzpS : 1, rzpNiss: lim.rzpNiss !== false,
+           trg: lim.trg || null,
+           // the EDH option: a normal EO ending on the two faces of its axis (F B) may
+           // run to its own limit
+           pair: lim.pairEO ? Math.min(5, lim.pairEOMax || 0) : 0,
+           // each first step has its own RZP (and may be switched off): n = the normal EO,
+           // z = EO-0s8d.  Without them both take the shared RZP settings.
+           lanes: lim.lanes || null };
+}
+// the RZP settings that apply after a normal EO (k < 0) or an EO-0s8d
+function psLane(LN, k){
+  const L = LN.lanes && LN.lanes[k < 0 ? 'n' : 'z'];
+  if(!L) return { on: true, rzpOn: LN.rzpOn, rzp: LN.rzp, rzpStep: LN.rzpStep, rzpS: LN.rzpS, rzpNiss: LN.rzpNiss };
+  return { on: L.on !== false, rzpOn: !!L.rzpOn, rzp: L.rzp != null ? L.rzp : 5, rzpStep: !!L.rzpStep,
+           rzpS: L.rzpS != null ? L.rzpS : 1, rzpNiss: L.rzpNiss !== false,
+           ...(L.trg ? { trg: L.trg } : {}) };
+}
+// does seq end on two opposite-face quarter turns of axis ax (F B, R L', ...)?
+function pairTail(seq, ax){
+  if(seq.length < 2) return false;
+  const p = seq[seq.length - 2], q = seq[seq.length - 1];
+  return C.FACE_AXIS[p[0]] === ax && C.FACE_AXIS[q[0]] === ax && p[0] !== q[0]
+      && C.MOVE_AMT[p] !== 2 && C.MOVE_AMT[q] !== 2;
+}
+// the longest EO the pseudo route starts from
+function psEoTop(LN){ return Math.max(Math.min(Math.max(LN.eoN, LN.eo0), 4), LN.pair > LN.eoN ? LN.pair : 0); }
+// canonical sequences of length n that end on an opposite-face quarter-turn pair
+const PAIR_SEQ = {};
+function pairSeqs(n){
+  if(PAIR_SEQ[n]) return PAIR_SEQ[n];
+  const base = canonSeqs(Math.max(0, n - 2))[n - 2], out = [];
+  const PR = [['U','D'],['R','L'],['F','B']];
+  for(const sq of base){
+    const lf = sq.length ? sq[sq.length - 1][0] : '';
+    for(const [a, b] of PR){
+      if(lf && C.FACE_AXIS[lf] === C.FACE_AXIS[a]) continue;
+      for(const x of ['', "'"]) for(const y of ['', "'"]) out.push(sq.concat([a + x, b + y]));
+    }
+  }
+  return (PAIR_SEQ[n] = out);
+}
+// ---- pseudo DR RZP ----
+// A pseudo DR is finished by the same triggers as a DR.  On the normal side the moves that
+// keep a pseudo DR (colour a, layer L) are quarter turns on axis L and half turns, so a
+// trigger there is read as a trigger for "DR axis L"; on the inverse side colour and layer
+// swap, so it is read for axis a.  The RZP ends at the last quarter turn off that axis
+// before the trigger (on the other side: off its own keep axis), exactly like the DR RZP.
+// Only the DR-4c4e, DR-3c2e, DR-4c2e and DR-7c8e triggers are used, and only those the
+// DR tab has switched on.
+const PS_RZP_CLASSES = ['4c4e', '3c2e', '4c2e', '7c8e'];
+function psTrgMask(trg){
+  return TRIGGERS.map((g, i) => (!trg || !!trg[i]) && PS_RZP_CLASSES.includes(TRIGGER_DRM[i]));
+}
+function psRZP(c, LN){
+  const groups = triggerGroups(psTrgMask(LN.trg));
+  const end = [c.nm.length, c.im.length];
+  const keep = [c.Lb, c.a];                       // keep axis: normal side, inverse side
+  const lastOff = (seq, upto, ax) => {
+    for(let k = upto - 1; k >= 0; k--)
+      if(C.MOVE_AMT[seq[k]] !== 2 && C.FACE_AXIS[seq[k][0]] !== ax) return k + 1;
+    return 0;
+  };
+  let best = null;
+  for(const side of [0, 1]){
+    const seq = side ? c.im : c.nm;
+    for(const L of TRIGGER_LEN){
+      if(L > seq.length) continue;
+      const tail = seq.slice(seq.length - L);
+      const gs = groups.get(tail.join(' '));
+      if(!gs) continue;
+      const m = C.drm(C.applySeq(C.initState(), tail), keep[side]);
+      const g = gs.find(x => TRIGGER_DRM[x] === m.c + 'c' + m.e + 'e');
+      if(g == null) continue;
+      const cut = side ? [end[0], end[1] - L] : [end[0] - L, end[1]];
+      const rp = [lastOff(c.nm, cut[0], keep[0]), lastOff(c.im, cut[1], keep[1])];
+      const mp = [Math.max(c.ep[0], rp[0]), Math.max(c.ep[1], rp[1])];
+      const mt = mp[0] + mp[1];
+      if(mp[0] > cut[0] || mp[1] > cut[1]) continue;           // EO runs into the trigger
+      if(LN.rzpStep ? mt - c.eo > LN.rzpS : mt > LN.rzp) continue;
+      if(!LN.rzpNiss && mp[0] - c.ep[0] > 0 && mp[1] - c.ep[1] > 0) continue;
+      if(mp[0] !== end[0] && mp[1] !== end[1]) continue;       // the rest on one side
+      if(!best || mt < best.mt) best = { mp, mt, cls: TRIGGER_DRM[g], trig: tail.join(' ') };
+    }
+  }
+  return best;
+}
+// All results, "from": which first steps each row reads through, one route at a time
+// (the same readings as Best solutions, with that route alone switched on)
+function drKinds(list, lim, scramble){
+  if(Array.isArray(lim)){
+    const out = new Map();
+    for(const L of lim) for(const [x, ks] of drKinds(list, L, scramble)){
+      const o = out.get(x); if(o) for(const k of ks) o.add(k); else out.set(x, new Set(ks)); }
+    return out;
+  }
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const SL = lim.subLim || null, out = new Map();
+  const R = [['eo', { edh: true, wrongAxis: false, eoFree: false }],
+             ['wa', { edh: false, wrongAxis: true, eoFree: false }],
+             ['ef', { edh: false, wrongAxis: false, eoFree: true }]];
+  for(const x of list){
+    const seq = x.nm.concat(x.im);
+    if(!seq.length) continue;
+    let L2 = lim;
+    if(SL){
+      const s = subLimit(SL, x.subset, x.htrE);
+      const cap = s === Infinity ? lim.dr : s;
+      if(x.len > cap) continue;
+      L2 = Object.assign({}, lim, { dr: cap });
+    }
+    const ks = new Set();
+    for(const [k, f] of R){
+      let r = null;
+      try{ r = route(x.nm, x.im, x.axis, Object.assign({}, L2, f), X0); }catch(e){}
+      if(r) ks.add(k);
+    }
+    out.set(x, ks);
+  }
+  return out;
+}
+// pseudo DR rows: read from a normal EO ('eo') and / or an EO-0s8d ('z'), with the RZP of
+// that first step when it is on (the first part of pseudoRoute, row by row)
+function psKinds(list, lim, scramble){
+  if(Array.isArray(lim)){
+    const out = new Map();
+    for(const L of lim) for(const [x, ks] of psKinds(list, L, scramble)){
+      const o = out.get(x); if(o) for(const k of ks) o.add(k); else out.set(x, new Set(ks)); }
+    return out;
+  }
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const LN = psLim(lim), out = new Map();
+  const one = (to) => to[0] === 0 || to[1] === 0;
+  for(const x of list){
+    const ks = new Set();
+    const node = S.compose(S.invert(C.applySeq(C.initState(), x.im)), C.applySeq(X0, x.nm));
+    let a = -1, Lb = -1;
+    for(const t of [0, 1, 2]){ const v = isPseudo(node, t); if(v >= 0){ a = t; Lb = v; break; } }
+    if(a < 0){ out.set(x, ks); continue; }
+    const opts = [];
+    if(Lb !== a){ opts.push({ e: 3 - a - Lb, k: -1 }); opts.push({ e: Lb, k: 3 - a - Lb }); }
+    else for(const e of [0, 1, 2]) if(e !== a) opts.push({ e, k: a });
+    for(const o of opts){
+      const kind = o.k < 0 ? 'eo' : 'z';
+      if(ks.has(kind)) continue;
+      const nm = rotateStage(x.nm, o.e), im = rotateStage(x.im, o.e);
+      const ep = [Math.max(0, lastQT(nm, o.e)), Math.max(0, lastQT(im, o.e))];
+      const eo = ep[0] + ep[1];
+      const pairOK = o.k < 0 && LN.pair && pairTail(ep[0] ? nm.slice(0, ep[0]) : im.slice(0, ep[1]), o.e);
+      if(eo > (o.k < 0 ? (pairOK ? Math.max(LN.eoN, LN.pair) : LN.eoN) : LN.eo0)) continue;
+      if(!(o.k < 0 ? LN.nissN : LN.niss0) && !one(ep)) continue;
+      const at = S.compose(S.invert(C.applySeq(C.initState(), im.slice(0, ep[1]))),
+                           C.applySeq(X0, nm.slice(0, ep[0])));
+      if(!(o.k < 0 ? C.eoSolved(at, o.e) : eo0s8d(at, o.e, o.k))) continue;
+      const L = psLane(LN, o.k);
+      const c = { x, nm, im, node, a, Lb, xa: o.e, k: o.k, ep, eo, p: x.nm.length + x.im.length };
+      if(L.rzpOn){ let r = null; try{ r = psRZP(c, { ...LN, ...L }); }catch(e){} if(!r) continue; }
+      ks.add(kind);
+    }
+    out.set(x, ks);
+  }
+  return out;
+}
+function pseudoRoute(list, lim, scramble){
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const LN = psLim(lim);
+  const one = (from, to) => to[0] - from[0] === 0 || to[1] - from[1] === 0;
+  const cands = [];
+  for(const x of list){
+    const node = S.compose(S.invert(C.applySeq(C.initState(), x.im)), C.applySeq(X0, x.nm));
+    let a = -1, Lb = -1;
+    for(const t of [0, 1, 2]){ const v = isPseudo(node, t); if(v >= 0){ a = t; Lb = v; break; } }
+    if(a < 0) continue;
+    // Which EO the solution passes through, read on the cube.  A pseudo DR (colour a,
+    // layer L) always shows one of these at the end, and so at the end of its EO stage:
+    //  - L != a: a normal EO on the third axis 3-a-L, and an EO-0s8d on axis L (the four
+    //    edges of slice 3-a-L good, the other eight bad);
+    //  - L == a: no normal EO at all (axis a itself keeps 2 to 6 bad edges), but an
+    //    EO-0s8d on both perpendicular axes, around slice a.
+    // Either EO ends at its last quarter turn on its axis e (after that the flags on axis
+    // e never change again, as in EO -> DR), and the cube must show it right there: no bad
+    // edge, or exactly the eight edges outside slice k bad.  Solutions whose eight bad
+    // edges only line up around slice k later (2s6d at the boundary, say) do not count.
+    const opts = [];
+    if(Lb !== a){
+      opts.push({ e: 3 - a - Lb, k: -1 });
+      opts.push({ e: Lb, k: 3 - a - Lb });
+    } else for(const e of [0, 1, 2]) if(e !== a) opts.push({ e, k: a });
+    // every first step that reads (each has its own RZP); one per state survives below
+    for(const o of opts){
+      if(!psLane(LN, o.k).on) continue;
+      const nm = rotateStage(x.nm, o.e), im = rotateStage(x.im, o.e);
+      const ep = [Math.max(0, lastQT(nm, o.e)), Math.max(0, lastQT(im, o.e))];
+      const eo = ep[0] + ep[1];
+      const pairOK = o.k < 0 && LN.pair && pairTail(ep[0] ? nm.slice(0, ep[0]) : im.slice(0, ep[1]), o.e);
+      if(eo > (o.k < 0 ? (pairOK ? Math.max(LN.eoN, LN.pair) : LN.eoN) : LN.eo0)) continue;
+      if(!(o.k < 0 ? LN.nissN : LN.niss0) && !one([0, 0], ep)) continue;
+      const at = S.compose(S.invert(C.applySeq(C.initState(), im.slice(0, ep[1]))),
+                           C.applySeq(X0, nm.slice(0, ep[0])));
+      if(!(o.k < 0 ? C.eoSolved(at, o.e) : eo0s8d(at, o.e, o.k))) continue;
+      cands.push({ x, nm, im, node, a, Lb, xa: o.e, k: o.k, ep, eo, p: x.nm.length + x.im.length });
+    }
+  }
+  // the EO-first search: pseudo DRs that really sit on an EO of at most the EO limit,
+  // reached in up to 7 more moves
+  // A root that ends on a half turn and then a quarter turn on the EO axis (U2 D) only
+  // needs the quarter turn: the two commute, so it is written D U2 with the EO ending at
+  // D and the U2 opening the next stage, as rotateStage does for the DR routes.
+  if(!lim.noStaged) try{ for(const c of pseudoStaged(X0, lim, 7, psEoTop(LN) + 7)){
+    const nm = rotateStage(c.nm, c.xa, c.ep[0]), im = rotateStage(c.im, c.xa, c.ep[1]);
+    if(nm !== c.nm || im !== c.im){
+      c.nm = nm; c.im = im;
+      c.ep = [Math.max(0, lastQT(nm, c.xa, c.ep[0])), Math.max(0, lastQT(im, c.xa, c.ep[1]))];
+      c.eo = c.ep[0] + c.ep[1];
+    }
+    if(psLane(LN, c.k).on) cands.push(c);
+  } }
+  catch(e){}
+  prSet(0.3);
+  // with a first step's RZP on, only its routes that end on a trigger count
+  {
+    const keep = [];
+    for(const c of cands){
+      const L = psLane(LN, c.k);
+      if(!L.rzpOn){ keep.push(c); continue; }
+      const r = psRZP(c, { ...LN, ...L });
+      if(r){ c.rz = r; keep.push(c); }
+    }
+    cands.length = 0; cands.push(...keep);
+  }
+  // lim.span: from one RZP (the same moves up to the RZP's end, or the EO's without an RZP)
+  // only the pseudo DRs up to its shortest + span
+  if(lim.span != null){
+    const kept = spanKeep(cands, c => { const mp = c.rz ? c.rz.mp : c.ep;
+        return c.nm.slice(0, mp[0]).join(' ') + '|' + c.im.slice(0, mp[1]).join(' '); }, c => c.p, lim.span);
+    cands.length = 0; cands.push(...kept);
+  }
+  // one per pseudo DR state (the finish depends only on it), cheapest route first
+  const byNode = new Map();
+  for(const c of cands){
+    const key = Array.from(c.node.cp).join(',') + '|' + Array.from(c.node.co).join(',')
+              + '|' + Array.from(c.node.ep).join(',') + '|' + Array.from(c.node.eo[0]).join(',');
+    const o = byNode.get(key);
+    const mt = x => x.rz ? x.rz.mt : 0;
+    // the shortest route; then the shorter EO, a normal EO before an EO-0s8d, the shorter RZP
+    if(!o || c.p < o.p || (c.p === o.p && (c.eo < o.eo || (c.eo === o.eo &&
+        ((c.k < 0) !== (o.k < 0) ? c.k < 0 : mt(c) < mt(o))))))
+      byNode.set(key, c);
+  }
+  const list2 = [...byNode.values()].sort((u, v) => u.p - v.p || u.eo - v.eo);
+  // Finishing every candidate exactly takes minutes, and the best one almost always sits
+  // among the shortest.  So: every candidate with a 3-move layer part while a time budget
+  // lasts, then the 4-move layer part for the shortest few, each only asked to beat the
+  // best so far.
+  let best = null;
+  // slack 1 keeps a candidate's own result when it only ties the best, for the ranking
+  const tryOne = (c, K, slack = 0) => {
+    const capF = best ? best.total - c.p - 1 + slack : 30;
+    if(capF < 0) return 99;
+    const f = psFinish(c.node, c.a, c.Lb, K, capF, lim.qt);
+    if(!f) return 99;
+    const lin = reduce(c.nm.concat(f.toDR, f.fin, C.invertSeq(c.im)));
+    if(!best || lin.length < best.total) best = { c, f, lin, total: lin.length };
+    return lin.length;
+  };
+  // pass 0: a 1-move layer part for every candidate - cheap, and it gives both a good
+  // bound and a ranking; pass 1: 3 moves, best-ranked first, while the time budget lasts;
+  // pass 2: 4 moves for the six best-ranked
+  // progress: the passes take about 0.2, 0.4 and 0.1 of the bar, by count or by budget
+  const tA = Date.now();
+  list2.forEach((c, i) => { c.est = Date.now() - tA > PS_BUDGET0 ? 99 : tryOne(c, 1, 1);
+    prSet(0.3 + 0.2 * Math.max((i + 1) / list2.length, (Date.now() - tA) / PS_BUDGET0)); });
+  const ranked = list2.slice().sort((u, v) => u.est - v.est || u.p - v.p);
+  const t0 = Date.now();
+  for(let i = 0; i < ranked.length; i++){ if(Date.now() - t0 > PS_BUDGET) break; tryOne(ranked[i], 3);
+    prSet(0.5 + 0.4 * Math.max((i + 1) / ranked.length, (Date.now() - t0) / PS_BUDGET)); }
+  ranked.slice(0, 6).forEach((c, i) => { tryOne(c, PS_K); prSet(0.9 + 0.1 * (i + 1) / Math.min(6, ranked.length)); });
+  if(!best) return null;
+  const { c, f } = best;
+  const seg = (s, t) => {
+    const n = c.nm.slice(s[0], t[0]).join(' ');
+    const i = c.im.slice(s[1], t[1]).join(' ');
+    return [n, i ? '(' + i + ')' : ''].filter(Boolean).join(' ') || '.';
+  };
+  const end = [c.nm.length, c.im.length];
+  const drNode = C.applySeq(c.node, f.toDR);
+  const h = htrOf(drNode, f.drAxis);
+  const hp = htrOf(c.node, c.a);
+  const pl = 'pseudo DR (' + AX[c.a] + (hp ? ', ' + hp.name : '') + ', layer ' + AX[c.Lb] + ')';
+  const toDRlen = c.p + f.toDR.length;
+  return {
+    kind: 'pseudo', total: best.total, lin: best.lin, fin: f.fin,
+    nm: c.nm, im: c.im, axis: c.a, layer: c.Lb, eoAxis: AX[c.xa], eoKind: c.k < 0 ? 'EO' : 'EO-0s8d',
+    lines: [
+      [seg([0, 0], c.ep), (c.k < 0 ? 'EO (' : 'EO-0s8d (') + AX[c.xa] + ')', c.eo],
+      ...(c.rz ? [[seg(c.ep, c.rz.mp), 'DR-' + c.rz.cls, c.rz.mt],
+                  [seg(c.rz.mp, end), pl, c.p]]
+               : [[seg(c.ep, end), pl, c.p]]),
+      [f.toDR.join(' ') || '.', 'DR (' + AX[f.drAxis] + (h ? ', ' + h.name + ',' + h.edges + 'e' : '')
+                                 + ')', toDRlen],
+    ],
+  };
+}
+
+// ---- DR-0cXe reached through an EO or a Shiftable EO ----
+// A DR-0cXe on axis a keeps an EO on exactly one of the two other axes, e*.  Two routes
+// lead there, each an EO stage that ends at its last quarter turn on its axis e (after
+// which the flags on e never change, as in EO -> DR) and then the DR-0cXe stage:
+//  - EO -> DR-0cXe: e = e*, and the cube shows an EO on e at that point;
+//  - Shiftable EO -> DR-0cXe (Yamamoto's EO-Shifting): e is the third axis, and at that
+//    point the good slice-a edges and the bad other edges on axis e number four.  Those
+//    four end up in slice a, which is what turns the EO over to e*.  The count is read on
+//    pieces, so it only survives moves added on its own side: the DR-0cXe stage then stays
+//    on one side, and the count is read in that side's frame.
+const ZC_SET = {};
+function zcMember(st, a, x){
+  const k = a + '|' + x;
+  if(!ZC_SET[k]) ZC_SET[k] = new Set(zeroCGoal(a, x).map(g => g.join(',')));
+  return ZC_SET[k].has(coordOf(st, a).join(','));
+}
+// good slice-a edges + bad other edges on axis e (4 = a Shiftable EO when e is not solved)
+function shiftCount(st, e, a){
+  let n = 0;
+  for(let p = 0; p < 12; p++){
+    const sl = C.IN_SLICE[a][st.ep[p]] === 1, bad = st.eo[e][p] === 1;
+    if(sl !== bad) n++;
+  }
+  return n;
+}
+// The RZP stage, read the way EDH reads it: an enabled trigger ends one side, the RZP ends
+// at the last quarter turn off the DR axis in front of it, and only DR moves come between.
+// Seen with the four pieces that end up in slice a counted as the slice edges (for a
+// Shiftable EO: the good slice-a and the bad other edges, flipped over), the DR-0cXe is a
+// DR, so the class in front of the trigger is the trigger's own, as for a DR: it is
+// written (DR-0c4e)-4c4e.
+function zcRZP(c, a, set){
+  const groups = triggerGroups(set.trg || null);
+  const end = [c.nm.length, c.im.length];
+  const lastOff = (seq, upto) => {
+    for(let k = upto - 1; k >= 0; k--)
+      if(C.MOVE_AMT[seq[k]] !== 2 && C.FACE_AXIS[seq[k][0]] !== a) return k + 1;
+    return 0;
+  };
+  let best = null;
+  for(const side of [0, 1]){
+    const seq = side ? c.im : c.nm;
+    for(const L of TRIGGER_LEN){
+      if(L > seq.length) continue;
+      const tail = seq.slice(seq.length - L);
+      const gs = groups.get(tail.join(' '));
+      if(!gs) continue;
+      const cls = trigClass(tail, side, a);
+      if(!gs.some(g => TRIGGER_DRM[g] === cls)) continue;
+      const cut = side ? [end[0], end[1] - L] : [end[0] - L, end[1]];
+      const rp = [lastOff(c.nm, cut[0]), lastOff(c.im, cut[1])];
+      const mp = [Math.max(c.ep[0], rp[0]), Math.max(c.ep[1], rp[1])];
+      const mt = mp[0] + mp[1];
+      if(mp[0] > cut[0] || mp[1] > cut[1]) continue;           // the EO runs into the trigger
+      if(set.rzpStep ? mt - c.eo > set.rzpS : mt > set.rzp) continue;
+      if(!set.rzpNiss && mp[0] - c.ep[0] > 0 && mp[1] - c.ep[1] > 0) continue;
+      if(mp[0] !== end[0] && mp[1] !== end[1]) continue;       // the rest on one side
+      if(!best || mt < best.mt) best = { mp, mt, cls, trig: tail.join(' ') };
+    }
+  }
+  return best;
+}
+// set: { eoN, nissN, pair, shOn, shN, shNiss, eoOn, rzpOn, rzpStep, rzpS, rzp, rzpNiss, trg }
+function zcRead(x, scramble, set){
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const X = +x.goal.slice(2, -1);
+  const node = frameNode(X0, x.nm, x.im);
+  const a = [0, 1, 2].find(t => zcMember(node, t, X));
+  if(a === undefined) return null;
+  const es = [0, 1, 2].find(t => t !== a && C.eoSolved(node, t));
+  if(es === undefined) return null;
+  const one = ep => ep[0] === 0 || ep[1] === 0;
+  // each first step has its own RZP settings (set.lanes.eo / set.lanes.sh), if given
+  const laneOf = sh => (set.lanes && set.lanes[sh ? 'sh' : 'eo']) || set;
+  const opts = [];
+  if(set.eoOn !== false) opts.push({ e: es, sh: false });
+  if(set.shOn) opts.push({ e: 3 - a - es, sh: true });
+  let pick = null;
+  for(const o of opts){
+    const nm = rotateStage(x.nm, o.e), im = rotateStage(x.im, o.e);
+    const ep = [Math.max(0, lastQT(nm, o.e)), Math.max(0, lastQT(im, o.e))];
+    const eo = ep[0] + ep[1];
+    const at = frameNode(X0, nm.slice(0, ep[0]), im.slice(0, ep[1]));
+    if(!o.sh){
+      const pairOK = set.pair && pairTail(ep[0] ? nm.slice(0, ep[0]) : im.slice(0, ep[1]), o.e);
+      if(eo > (pairOK ? Math.max(set.eoN, set.pair) : set.eoN)) continue;
+      if(!set.nissN && !one(ep)) continue;
+      if(!C.eoSolved(at, o.e)) continue;
+    } else {
+      if(eo > set.shN) continue;
+      if(!set.shNiss && !one(ep)) continue;
+      // the DR-0cXe stage on one side only, and the count read in that side's frame
+      const rn = nm.length - ep[0], ri = im.length - ep[1];
+      if(rn && ri) continue;
+      const fr = ri ? S.invert(at) : at;
+      if(C.eoSolved(at, o.e) || shiftCount(fr, o.e, a) !== 4) continue;
+      o.fr = fr;
+    }
+    let rz = null;
+    const L = laneOf(o.sh);
+    if(L.rzpOn){ rz = zcRZP({ nm, im, ep, eo }, a, { ...set, ...L }); if(!rz) continue; }
+    if(!pick || eo < pick.eo || (eo === pick.eo && rz && rz.mt < pick.rz.mt))
+      pick = { nm, im, ep, eo, e: o.e, sh: o.sh, rz, xs: o.sh ? eomLabel(o.fr, o.e, a) : '' };   // read where it was counted
+  }
+  if(!pick) return null;
+  const c = pick;
+  const seg = (s0, t0) => {
+    const n = c.nm.slice(s0[0], t0[0]).join(' ');
+    const i = c.im.slice(s0[1], t0[1]).join(' ');
+    return [n, i ? '(' + i + ')' : ''].filter(Boolean).join(' ') || '.';
+  };
+  const end = [c.nm.length, c.im.length];
+  const len = x.nm.length + x.im.length;
+  const hz = htrOf(node, a);
+  const zl = 'DR-0c' + X + 'e (' + AX[a] + (hz ? ', ' + hz.name : '') + ')';
+  // the RZP line: after a Shiftable EO the class is the one toward the DR-0cXe, written
+  // (DR-0c4e)-4c4e; after a plain EO it is the cube's own DR class at that point
+  let rzLab = '';
+  if(c.rz){
+    if(c.sh) rzLab = '(DR-0c' + X + 'e)-' + c.rz.cls;
+    else { const m = C.drm(frameNode(X0, c.nm.slice(0, c.rz.mp[0]), c.im.slice(0, c.rz.mp[1])), a);
+           rzLab = 'DR-' + m.c + 'c' + m.e + 'e'; }
+  }
+  return {
+    kind: c.sh ? 'shift' : 'eo', eo: c.eo, axis: a, eoAxis: c.e, total: len,
+    lin: reduce(c.nm.concat(C.invertSeq(c.im))), noFin: true,
+    lines: [
+      [seg([0, 0], c.ep), c.sh ? 'EO-' + c.xs + ' (' + AX[c.e] + '\u2192' + AX[es] + ')'
+                               : 'EO (' + AX[c.e] + ')', c.eo],
+      ...(c.rz ? [[seg(c.ep, c.rz.mp), rzLab, c.rz.mt],
+                  [seg(c.rz.mp, end), zl, len]]
+               : [[seg(c.ep, end), zl, len]]),
+    ],
+  };
+}
+
+// ---- from a DR-0cXe to the end: a DR step, then the optimal finish ----
+// The DR step is any DR solution of the DR-0cXe state (the DR search itself, NISS
+// allowed), limited like the DR-Xs slice fix: fx = { mode:'len', len } or
+// { mode:'plus', plus, sep } (the shortest DR step + plus; with sep the normal, inverse
+// and NISS steps each count from their own shortest).  Within that limit the result is
+// the optimum, as for a DR route: every DR step is tried, each side's last block may
+// meet the finish in every way, and among equal totals the finish with the fewest
+// quarter turns is taken.
+const ZX_DEF = { mode: 'plus', plus: 2, sep: true, len: 6 };
+// the variants of a sequence's last block that differ from it by DR moves of axis dra:
+// a half turn on any face of the block, or any turn when the block is on the DR axis
+function blockVariants(seq, dra){
+  const bl = [];
+  if(seq.length){
+    const ax = C.FACE_AXIS[seq[seq.length - 1][0]];
+    for(let k = seq.length - 1; k >= 0 && C.FACE_AXIS[seq[k][0]] === ax; k--)
+      bl.push({ k, f: seq[k][0], a: C.MOVE_AMT[seq[k]] });
+  }
+  const steps = bl.length && C.FACE_AXIS[bl[0].f] === dra ? [0, 1, 2, 3] : [0, 2];
+  const out = [];
+  // bl[0] is the last move: going from it backwards, a removal never shifts an index
+  // still to be visited
+  const rec = (j, s2, ed) => {
+    if(j >= bl.length){ out.push({ seq: s2, ed }); return; }
+    for(const d of steps){
+      if(!d){ rec(j + 1, s2, ed); continue; }
+      const b = bl[j], a2 = (b.a + d) % 4, s3 = s2.slice();
+      if(a2) s3[b.k] = C.mkMove(b.f, a2); else s3.splice(b.k, 1);
+      rec(j + 1, s3, ed.concat([{ f: b.f, a: a2 }]));
+    }
+  };
+  rec(0, seq.slice(), []);
+  return out;
+}
+// the printed lines with a variant applied: each changed face is the last move of that
+// face on its side, in whichever line prints it; a dropped move lowers the later counts
+function editLines(lines, seq, ed, inv){
+  const out = seq.slice();
+  for(const { f, a } of ed){
+    let k = -1; for(let j = out.length - 1; j >= 0; j--) if(out[j][0] === f){ k = j; break; }
+    if(k < 0) continue;
+    const mv = out[k];
+    if(a) out[k] = C.mkMove(f, a); else out.splice(k, 1);
+    for(let li = lines.length - 1; li >= 0; li--){
+      const t = lines[li][0];
+      const o = t.indexOf('('), nPart = (o < 0 ? t : t.slice(0, o)).trim(),
+            iPart = o < 0 ? '' : t.slice(o).replace(/[()]/g, '').trim();
+      const toks = (inv ? iPart : nPart).split(' ').filter(z => z && z !== '.');
+      const j = toks.lastIndexOf(mv);
+      if(j < 0) continue;
+      if(a) toks[j] = C.mkMove(f, a); else toks.splice(j, 1);
+      const nTxt = inv ? nPart.replace(/^\.$/, '') : toks.join(' ');
+      const iTxt = inv ? toks.join(' ') : iPart;
+      lines[li][0] = [nTxt, iTxt ? '(' + iTxt + ')' : ''].filter(Boolean).join(' ') || '.';
+      if(!a) for(let lj = li; lj < lines.length; lj++) lines[lj][2] -= 1;
+      break;
+    }
+  }
+  return out;
+}
+// the DR steps of a DR-0cXe row and a lower bound on each total, cached on the row
+function zcPool(x, scramble, fx = ZX_DEF){
+  const fk = scramble + '|' + JSON.stringify(fx);
+  if(x.__zp && x.__zp.key === fk) return x.__zp;
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  // the DR-0cXe state as a scramble of its own: the inverse side first, then the normal side
+  const S1 = C.invertSeq(x.im).concat(C.parseScramble(scramble), x.nm).join(' ');
+  const steps = L => run(S1, { goals: ['DR'], max: { DR: L }, niss: true }).DR.list;
+  const TOP = 10;
+  let list = [];
+  if(fx.mode === 'len') list = steps(fx.len);
+  else {
+    let L = 1; for(; L <= TOP; L++){ list = steps(L); if(list.length) break; }
+    if(list.length){
+      const mins = {}; for(const y of list) mins[y.side] = Math.min(mins[y.side] ?? 99, y.len);
+      const gmin = Math.min(...Object.values(mins));
+      list = steps(Math.min(TOP, gmin + fx.plus + (fx.sep ? 2 : 0)));
+      const top = {}; for(const y of list) top[y.side] = Math.min(top[y.side] ?? 99, y.len);
+      list = list.filter(y => y.len <= (fx.sep ? top[y.side] : gmin) + fx.plus);
+    }
+  }
+  // one entry per DR step; its last-block variants are opened only when the step can
+  // still reach the target.  A variant changes at most the moves of the two last blocks,
+  // so its total is at least the step's bound less twice their length.
+  const blkLen = seq => { if(!seq.length) return 0; const ax = C.FACE_AXIS[seq[seq.length - 1][0]];
+    let n = 0; for(let k = seq.length - 1; k >= 0 && C.FACE_AXIS[seq[k][0]] === ax; k--) n++; return n; };
+  const pool = [];
+  for(const y of list){
+    const N = x.nm.concat(y.nm), I = x.im.concat(y.im);
+    const node = frameNode(X0, N, I);
+    if(!C.isDR(node, y.axis)) continue;
+    const dom = S.toDomino(node, y.axis);
+    const D = reduce(N).length + reduce(I).length;
+    pool.push({ y, N, I, lb: D + S.finishLB(dom) - 2 * (blkLen(N) + blkLen(I)), k: pool.length });
+  }
+  pool.sort((u, v) => u.lb - v.lb || u.k - v.k);
+  return (x.__zp = { key: fk, X0, pool, lb: pool.length ? pool[0].lb : 99 });
+}
+// cap: only a total of at most cap is wanted; null when the row cannot get there
+// ---- the optimal from one row picked in All results ----
+// DR: the optimal finish (in the qt limits, then the fewest quarter turns), over every way
+// the last block of each side can meet it - the same as the Best solutions' finish.
+// DR-Xs: slice fix and finish (feFinish), DR-0cXe: DR and finish (zcFinish), both exact
+// in their settings.  pseudo DR: the best finish with up to 4 layer moves (psFinish).
+function drRowFinish(x, scramble, qt, brk = null){
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble)), a = x.axis;
+  const cand = [];
+  for(const vn of blockVariants(x.nm, a)) for(const vi of blockVariants(x.im, a)){
+    const node = frameNode(X0, vn.seq, vi.seq);
+    if(!C.isDR(node, a)) continue;
+    const dom = S.toDomino(node, a), D = vn.seq.length + vi.seq.length;
+    cand.push({ N: vn.seq, I: vi.seq, node, dom, D, lb: D + S.finishLB(dom) });
+  }
+  cand.sort((u, v) => u.lb - v.lb);
+  let best = null;
+  for(const e of cand){
+    const top = best ? best.total : Infinity;
+    if(e.lb > top) break;
+    const qc = S.qtCap(e.dom, qt);
+    const fl = S.finishLen(e.dom, Math.min(top - e.D + 2, 30), qc);
+    if(fl < 0) continue;
+    let q = S.qtLB(e.dom);
+    while(q < Math.min(qc, 24) && S.finishLen(e.dom, fl, q) < 0) q++;
+    const r = S.htrFinish(e.dom, 4, 300, fl, Math.min(q, qc));
+    if(!r) continue;
+    const hn = S.fromDomino(r.nm, a), hi = S.fromDomino(r.im, a), hfin = S.fromDomino(r.fin, a);
+    const lin = reduce(e.N.concat(hn, hfin, C.invertSeq(hi), C.invertSeq(e.I)));
+    const qn = S.qtOf(r.nm.concat(r.fin, C.invertSeq(r.im)));      // in the DR frame
+    if(best && (lin.length > best.total || (lin.length === best.total && (qn > best.qt ||
+        (qn === best.qt && r.htr >= best.htr))))) continue;
+    best = { total: lin.length, lin, qt: qn, htr: r.htr, e, hf: { nm: hn, im: hi, fin: hfin } };
+  }
+  // DR-breaking finishes that beat the best so far (each variant of the last blocks)
+  let bb = null;
+  // (a tie in length goes to the one written without a cancellation at the DR joint)
+  if(brk && (brk.h1 || brk.ax || brk.h2)) for(const e of cand){
+    const top = bb ? bb.lin.length : (best ? best.total : 99) - 1;
+    const cap = top - e.D;
+    if(cap < 1 || e.lb - BRK_SL > top) continue;
+    const r = brkFinish(X0, e.N, e.I, e.dom, a, cap, brk, 1500, S.qtCap(e.dom, qt));
+    if(!r || r.lin.length > top) continue;
+    const wr = e.D + r.F.length;
+    if(!bb || r.lin.length < bb.lin.length || wr < bb.wr) bb = { ...r, e, wr };
+  }
+  if(bb){
+    const e = bb.e, sub = htrOf(e.node, a);
+    const seg = [e.N.join(' '), e.I.length ? '(' + e.I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+    return { total: bb.lin.length, lin: bb.lin, qt: bb.qt, brk: bb.type,
+             lines: [[seg, 'DR (' + AX[a] + (sub ? ', ' + sub.name + ',' + sub.edges + 'e' : '') + ')', e.D]],
+             finText: bb.F.join(' '), brkRows: brkRowsOf(bb.rows, e.D, bb.lin.length) };
+  }
+  if(!best) return null;
+  const e = best.e, sub = htrOf(e.node, a);
+  const seg = [e.N.join(' '), e.I.length ? '(' + e.I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+  const fw = finWrite(best.hf, !e.N.length && e.I.length > 0);
+  return { total: best.total, lin: best.lin, qt: best.qt,
+           lines: [[seg, 'DR (' + AX[a] + (sub ? ', ' + sub.name + ',' + sub.edges + 'e' : '') + ')', e.D]],
+           finText: fw.finText, htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen };
+}
+function rowFinish(x, scramble, g, o = {}){
+  x = { ...x, goal: g };
+  const segOf = (n, i) => [n.join(' '), i.length ? '(' + i.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+  // o.from: the first step (EO, wrong-axis EO, ...) the row is read through, as in Best
+  // solutions; without it (or if it does not read) the row is written as one line
+  const fr = o.from && o.from !== 'all' ? o.from : null;
+  if(g === 'DR'){
+    if(fr && (o.drTries || o.drLim)){
+      const fl = { edh: fr === 'eo', wrongAxis: fr === 'wa', eoFree: fr === 'ef' };
+      for(const L of o.drTries || [o.drLim]){
+        let v = null;
+        try{ v = verbalise([x], { ...L, ...fl, qt: o.qt }, scramble); }catch(e){}
+        if(v && v.length) return v.slice().sort((p, q) => p.total - q.total || (p.qt || 0) - (q.qt || 0))[0];
+      }
+    }
+    return drRowFinish(x, scramble, o.qt, o.brk);
+  }
+  if(/^fe/.test(g)){
+    const f = feFinish(x, scramble, g, o.fx || FX_DEF, o.qt);
+    if(!f) return null;
+    let r = null;
+    if(fr === 'seo') for(const XS of o.xsTries || [o.xsSet]){
+      try{ r = xsRead(x, scramble, XS); }catch(e){}
+      if(r) break;
+    }
+    return { total: f.total, lin: f.lin, lines: [...(r ? [r.lines[0], r.lines[1], [r.lines[2][0], o.lab, x.len]]
+                                                       : [[segOf(x.nm, x.im), o.lab, x.len]]),
+             [f.fixText || '.', 'slice fix \u2192 DR (' + AX[f.axis] + ', ' + f.sub.name + ',' + f.sub.edges + 'e)', f.drLen]],
+             finText: f.finText, htrText: f.htrText, restText: f.restText, htrMoves: f.htrMoves };
+  }
+  if(/^0c/.test(g)){
+    if(fr) for(const Z of o.zcTries || [o.set || {}]){
+      const r = zcFinish({ ...x }, scramble, { ...Z, eoOn: fr === 'eo', shOn: fr === 'sh' },
+                         o.zfx || ZX_DEF, o.qt);
+      if(r) return r;
+    }
+    return zcFinish(x, scramble, { ...(o.set || {}), rowLab: o.lab }, o.zfx || ZX_DEF, o.qt);
+  }
+  if(g === 'pseudo'){
+    if(fr && (o.psTries || o.psSet)) for(const P of o.psTries || [o.psSet]){
+      const ln = P.lanes || {};
+      const lim = { ...P, noStaged: true, qt: o.qt, span: null,
+                    lanes: { n: { ...(ln.n || {}), on: fr === 'eo' }, z: { ...(ln.z || {}), on: fr === 'z' } } };
+      let r = null;
+      try{ r = pseudoRoute([x], lim, scramble); }catch(e){}
+      if(r) return { ...r, approx: true };
+    }
+    const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+    const node = frameNode(X0, x.nm, x.im);
+    const f = psFinish(node, x.axis, x.layer, PS_K, 30, o.qt);
+    if(!f) return null;
+    const fin = f.toDR.concat(f.fin), lin = reduce(x.nm.concat(fin, C.invertSeq(x.im)));
+    return { total: lin.length, lin, approx: true,
+             lines: [[segOf(x.nm, x.im), o.lab, x.len]],
+             finText: fin.join(' ') || '.' };
+  }
+  return null;
+}
+function zcFinish(x, scramble, set, fx = ZX_DEF, qt = null, cap = Infinity){
+  if(x.__zf !== undefined) return x.__zf;
+  // a row picked by hand (set.rowLab) is finished from its own state, read or not
+  const r0 = set && set.rowLab
+    ? { lines: [[[x.nm.join(' '), x.im.length ? '(' + x.im.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.',
+                 set.rowLab, x.nm.length + x.im.length]] }
+    : zcRead(x, scramble, set);
+  if(!r0){ delete x.__zp; return (x.__zf = null); }
+  const { pool, X0 } = zcPool(x, scramble, fx);
+  let best = null;
+  const open = st => {
+    const out = [];
+    for(const vn of blockVariants(st.N, st.y.axis)) for(const vi of blockVariants(st.I, st.y.axis)){
+      const node = frameNode(X0, vn.seq, vi.seq);
+      if(!C.isDR(node, st.y.axis) || ![0, 1, 2].every(t => t === st.y.axis || C.eoSolved(node, t))) continue;
+      const dom = S.toDomino(node, st.y.axis);
+      const D = reduce(vn.seq).length + reduce(vi.seq).length;
+      out.push({ y: st.y, N: vn.seq, I: vi.seq, en: vn.ed, ei: vi.ed, dom, D, lb: D + S.finishLB(dom) });
+    }
+    return out.sort((u, v) => u.lb - v.lb);
+  };
+  for(const st of pool){
+    if(st.lb > Math.min(best ? best.total : Infinity, cap)) break;
+  for(const e of open(st)){
+    const top = Math.min(best ? best.total : Infinity, cap);
+    if(e.lb > top) break;
+    const qc = S.qtCap(e.dom, qt);
+    const fl = S.finishLen(e.dom, Math.min(top - e.D + 2, 30), qc);
+    if(fl < 0) continue;
+    // the fewest quarter turns among the optimal finishes
+    let q = S.qtLB(e.dom);
+    while(q < Math.min(qc, 24) && S.finishLen(e.dom, fl, q) < 0) q++;
+    const r = S.htrFinish(e.dom, 4, 300, fl, Math.min(q, qc));
+    if(!r) continue;
+    const a = e.y.axis;
+    const hn = S.fromDomino(r.nm, a), hi = S.fromDomino(r.im, a), hfin = S.fromDomino(r.fin, a);
+    const lin = reduce(e.N.concat(hn, hfin, C.invertSeq(hi), C.invertSeq(e.I)));
+    if(lin.length > top) continue;
+    const qn = S.qtOf(r.nm.concat(r.fin, C.invertSeq(r.im)));      // in the DR frame
+    if(best && (lin.length > best.total || (lin.length === best.total && (qn > best.qt ||
+        (qn === best.qt && r.htr >= best.htr))))) continue;
+    best = { total: lin.length, lin, qt: qn, htr: r.htr, e, hf: { nm: hn, im: hi, fin: hfin } };
+  } }
+  delete x.__zp;
+  if(!best) return (x.__zf = null);
+  // the lines: the reading up to the DR-0cXe, the DR step, the finish
+  const e = best.e, y = e.y;
+  const lines = r0.lines.map(l => l.slice());
+  const seg = (n, i) => [n.join(' '), i.length ? '(' + i.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+  const hz = htrOf(frameNode(X0, e.N, e.I), y.axis);
+  lines.push([seg(y.nm, y.im), 'DR (' + AX[y.axis] + (hz ? ', ' + hz.name + ',' + hz.edges + 'e' : '') + ')',
+              x.nm.length + x.im.length + y.nm.length + y.im.length]);
+  editLines(lines, x.nm.concat(y.nm), e.en, false);
+  editLines(lines, x.im.concat(y.im), e.ei, true);
+  const fw = finWrite(best.hf, lines[lines.length - 1][0].startsWith('('));
+  return (x.__zf = { total: best.total, lin: best.lin, qt: best.qt, lines, finText: fw.finText,
+                     htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen,
+                     fin: best.hf.nm.concat(best.hf.fin, C.invertSeq(best.hf.im)) });
+}
+
+// ===== DR-breaking finishes =====
+// A finish from a DR (UD frame) that leaves the DR on the way.  Three kinds:
+//  h1 (HTR-1s):   a kernel s1 W s2 - two opposite-face quarter turns on a side axis, half
+//                 turns, two more on the same axis (R L' U2 R' L) - after or before DR moves
+//  ax (axis switch, "4a1,4e"): DR moves to a state that is a DR on a second axis too,
+//                 then that axis's DR moves (U R2 U | F U2 R2 L2 D2 B')
+//  h2 (HTR-2s):   a kernel A Z A' - two slices on two axes, one or two moves, the two slices
+//                 back (R' L U' D | R | U D' R L')
+// Kernels are DR elements, so "kernel then DR moves" and "DR moves then kernel" are both
+// DR-move finishes of a composed state (K then D for the kernel at the end, D then K for
+// the kernel at the start).  Only kernels a DR-move sequence of the same length cannot
+// replace are kept, one per effect (the shortest).
+const BRK = (() => {
+  let KS = null, T2 = null;
+  const I0 = () => C.initState();
+  const stOf = seq => C.applySeq(C.initState(), seq);
+  const domOf = s => ({ cp: Int8Array.from(s.cp), ep: Int8Array.from(s.ep) });
+  // "a then b" for domino perms
+  const cmp = (a, b) => { const cp = new Int8Array(8), ep = new Int8Array(12);
+    for(let p = 0; p < 8; p++) cp[p] = a.cp[b.cp[p]];
+    for(let p = 0; p < 12; p++) ep[p] = a.ep[b.ep[p]];
+    return { cp, ep }; };
+  const keyOf = d => d.cp.join('') + '|' + d.ep.join(',');
+  const f4 = [6, 2, 1, 1];
+  const rank4 = p => { let r = 0; for(let i = 0; i < 4; i++){ let c = 0; for(let j = i + 1; j < 4; j++) if(p[j] < p[i]) c++; r += c * f4[i]; } return r; };
+  const idx4 = i => { const av = [0, 1, 2, 3], p = new Int8Array(4);
+    for(let k = 0; k < 4; k++){ const q = (i / f4[k]) | 0; i %= f4[k]; p[k] = av.splice(q, 1)[0]; } return p; };
+  const okSeq = seq => { for(let i = 1; i < seq.length; i++){
+      const a = seq[i - 1][0], b = seq[i][0];
+      if(a === b) return false;
+      if(C.FACE_AXIS[a] === C.FACE_AXIS[b] && 'URFDLB'.indexOf(a) > 'URFDLB'.indexOf(b)) return false; }
+    return true; };
+  const seqs = (moves, n) => { let out = [[]];
+    const all = [];
+    for(let k = 0; k < n; k++){ const nx = [];
+      for(const s of out) for(const m of moves){ const t = s.concat([m]); if(okSeq(t)){ nx.push(t); all.push(t); } }
+      out = nx; }
+    return all; };
+  const Q = f => [f, f + "'"];
+  const pairs = (a, b) => [[a, b], [a, b + "'"], [a + "'", b], [a + "'", b + "'"]];
+  const slices = (a, b) => [[a, b + "'"], [a + "'", b]];
+  const AXF = { 0: ['U', 'D'], 1: ['R', 'L'], 2: ['F', 'B'] };
+  function kernels(){
+    if(KS) return KS;
+    const best = new Map();
+    const add = (type, parts) => {
+      const seq = [].concat(...parts);
+      if(!okSeq(seq)) return;
+      const s = stOf(seq);
+      if(!C.isDR(s, 0)) return;
+      const d = domOf(s), k = keyOf(d);
+      const o = best.get(k);
+      if(o && o.len <= seq.length) return;
+      best.set(k, { type, parts, seq, len: seq.length, dom: d, qt: S.qtOf(seq) });
+    };
+    // h1: s1 W s2 on a side axis, W 1 to 3 half turns off that axis
+    for(const ax of [1, 2]){
+      const [a, b] = AXF[ax];
+      const H = ['U2', 'D2', ...[1, 2].filter(t => t !== ax).flatMap(t => AXF[t].map(f => f + '2'))];
+      const W = seqs(H, 3);
+      for(const s1 of pairs(a, b)) for(const w of W) for(const s2 of pairs(a, b)) add('h1', [s1, w.concat(s2)]);
+    }
+    // h2: A Z A' with two slices on two axes, Z one or two moves
+    const ALL = C.MOVES;
+    const Z = seqs(ALL, 2);
+    for(const x of [0, 1, 2]) for(const y of [0, 1, 2]){ if(x === y) continue;
+      for(const a1 of slices(...AXF[x])) for(const a2 of slices(...AXF[y]))
+        for(const b2 of slices(...AXF[y])) for(const b1 of slices(...AXF[x]))
+          for(const z of Z) add('h2', [a1.concat(a2), z, b2.concat(b1)]);
+    }
+    // keep a kernel only if no DR-move sequence of its length (or less) does the same
+    KS = [...best.values()].filter(k => S.finishLen(k.dom, k.len) < 0);
+    KS.sort((u, v) => u.len - v.len);
+    return KS;
+  }
+  // ---- axis switch: DR moves to a DR on a second axis b, then b's DR moves ----
+  function tab2(){
+    if(T2) return T2;
+    const F = S.buildFinish();
+    const DMV = ['U','U2',"U'",'D','D2',"D'",'R2','L2','F2','B2'];
+    const ueM = DMV.map(m => stOf([m]).ep.slice(0, 8));
+    const layer = f => { const e = stOf([f]).ep; const r = new Set(); for(let p = 0; p < 12; p++) if(e[p] !== p) r.add(p); return r; };
+    // the 70 ways to place four marked pieces on the eight U/D-layer positions
+    const M2I = new Int16Array(256).fill(-1), I2M = [];
+    for(let m = 0; m < 256; m++){ let c = 0; for(let k = 0; k < 8; k++) if(m >> k & 1) c++; if(c === 4){ M2I[m] = I2M.length; I2M.push(m); } }
+    const MM = ueM.map(pm => { const t = new Int16Array(70);
+      for(let i = 0; i < 70; i++){ const m = I2M[i]; let r = 0; for(let p = 0; p < 8; p++) if(m >> pm[p] & 1) r |= 1 << p; t[i] = M2I[r]; }
+      return t; });
+    // the goal: an HTR (corners in the half-turn group, M edges on M, S on S)
+    const g96 = new Uint8Array(40320);
+    { const hm = ['U2','D2','R2','L2','F2','B2'], q = [I0()]; g96[0] = 1;
+      for(let i = 0; i < q.length; i++) for(const m of hm){ const s2 = C.applyMove(q[i], m), k = H.permIndex(s2.cp);
+        if(!g96[k]){ g96[k] = 1; q.push(s2); } } }
+    const L1 = layer('F'), L2 = layer('B');
+    let tm = 0; for(let p = 0; p < 8; p++) if(!L1.has(p) && !L2.has(p)) tm |= 1 << p;
+    const tgt = M2I[tm];
+    const dist = new Uint8Array(40320 * 70).fill(255);
+    const q = new Int32Array(40320 * 70); let h = 0, t = 0;
+    for(let c = 0; c < 40320; c++) if(g96[c]){ dist[c * 70 + tgt] = 0; q[t++] = c * 70 + tgt; }
+    while(h < t){ const s2 = q[h++], c = (s2 / 70) | 0, m = s2 % 70, nd = dist[s2] + 1;
+      for(let k = 0; k < 10; k++){ const ns = F.CP[k][c] * 70 + MM[k][m]; if(dist[ns] === 255){ dist[ns] = nd; q[t++] = ns; } } }
+    const per = { tm, dist, g96 };
+    return (T2 = { F, DMV, MM, M2I, per });
+  }
+  const maskOf = (ep, tm) => { let r = 0; for(let p = 0; p < 8; p++) if(tm >> ep[p] & 1) r |= 1 << p; return r; };
+  // the shortest axis-switch finish of at most `cap` moves, or null
+  function axisSwitch(D, cap, budget, qcap = Infinity){
+    const T = tab2(), F = T.F, P = T.per, dist = P.dist;
+    const ue0 = new Int8Array(8); for(let i = 0; i < 8; i++) ue0[i] = D.ep[i];
+    const se0 = new Int8Array(4); for(let i = 0; i < 4; i++) se0[i] = D.ep[8 + i] - 8;
+    let best = null, B = cap, nodes = 0, done = true;
+    const path = [];
+    const t0 = Date.now();
+    // DR moves to an HTR (counted at the move that enters it: half turns after that stay
+    // in the HTR and belong to the finish), then a DR finish on axis RL or FB
+    const run = (a, u, s, m, dep, lf, inH) => {
+      if(++nodes % 4096 === 0 && Date.now() - t0 > budget) throw 'time';
+      const h = dist[a * 70 + m];
+      // a finish on the second axis only helps if it is shorter than the DR-move finish
+      // from the same HTR, and no such finish has fewer than 5 moves
+      if(dep + h + 5 > B) return;
+      if(h === 0 && !inH && (qcap === Infinity || S.qtOf(path.slice(0, dep)) <= qcap)){
+        const cp = H.indexPerm(a), ue = H.indexPerm(u), se = idx4(s);
+        const ep = new Int8Array(12); for(let i = 0; i < 8; i++) ep[i] = ue[i]; for(let i = 0; i < 4; i++) ep[8 + i] = se[i] + 8;
+        for(const b of [1, 2]){
+          const db = S.toDomino({ cp, ep }, b);
+          if(dep + Math.max(5, S.finishLB(db)) > B) continue;
+          const L = S.finishLen(db, B - dep);
+          if(L > 0){ best = { b, P: path.slice(0, dep), db, L, len: dep + L }; B = dep + L - 1; }
+        }
+      }
+      for(let k = 0; k < 10; k++){
+        const mv = T.DMV[k], f = mv[0];
+        if(f === lf) continue;
+        if(lf && C.FACE_AXIS[f] === C.FACE_AXIS[lf] && 'URFDLB'.indexOf(lf) > 'URFDLB'.indexOf(f)) continue;
+        if(h === 0 && mv[1] === '2') continue;            // stays in the HTR
+        path[dep] = mv;
+        run(F.CP[k][a], F.UE[k][u], F.SE[k][s], T.MM[k][m], dep + 1, f, h === 0);
+      }
+    };
+    try{ run(H.permIndex(D.cp), H.permIndex(ue0), rank4(se0), T.M2I[maskOf(D.ep, P.tm)], 0, '', false); }
+    catch(e){ if(e !== 'time') throw e; done = false; }
+    if(!best) return done ? null : { timeout: true };
+    const R = S.fromDomino(S.solveFinish(best.db, 1, best.L, best.L).sols[0], best.b);
+    // the switch: the moves up to the first quarter turn of axis b (half turns before it
+    // keep both DRs)
+    const j = R.findIndex(m => C.FACE_AXIS[m[0]] === best.b && m[1] !== '2');
+    return { type: 'ax', len: best.len, P: best.P, x: R.slice(0, j + 1), R: R.slice(j + 1), b: best.b, timeout: !done };
+  }
+  // is a UD-frame domino state an HTR?
+  let G96 = null;
+  function isHTR(d){
+    if(!G96){ G96 = new Set(); const hm = ['U2','D2','R2','L2','F2','B2'];
+      const q = [I0()]; G96.add(H.permIndex(q[0].cp));
+      for(let i = 0; i < q.length; i++) for(const m of hm){ const s = C.applyMove(q[i], m), k = H.permIndex(s.cp); if(!G96.has(k)){ G96.add(k); q.push(s); } } }
+    if(!G96.has(H.permIndex(d.cp))) return false;
+    const T = tab2();
+    return maskOf(d.ep, T.per.tm) === T.per.tm;
+  }
+  // the shortest DR-breaking finish of the kinds in `on` ({h1, ax, h2}) of at most cap
+  // moves, for a UD-frame DR state D.  Returns the finish in parts (UD frame).
+  // qcap: the most quarter turns, counted as the qt limits count them in the UD frame (U, D;
+  // a U D' slice is 0; quarter turns of the side faces - R L', a second axis's F B - are
+  // not counted)
+  function find(D, cap, on, budget = 3000, qcap = Infinity){
+    let best = null, B = cap;
+    if(on.h1 || on.h2){
+      for(const K of kernels()){
+        if(K.len > B) break;
+        if(!on[K.type]) continue;
+        for(const end of [true, false]){
+          const X = end ? cmp(K.dom, D) : cmp(D, K.dom);
+          const rem = B - K.len, qc = qcap - K.qt;
+          if(qc < 0 || S.finishLB(X) > rem) continue;
+          const L = S.finishLen(X, rem, qc);
+          if(L < 0) continue;
+          best = { type: K.type, K, end, X, L, qc, len: K.len + L }; B = best.len - 1;
+        }
+      }
+    }
+    let ax = null;
+    if(on.ax && B >= 2){ ax = axisSwitch(D, B, budget, qcap); if(ax && ax.timeout && !ax.len) ax = null; }
+    if(ax) return ax;
+    if(!best) return null;
+    const P = best.L ? S.solveFinish(best.X, 1, best.L, best.L, best.qc).sols[0] : [];
+    return { type: best.type, len: best.len, P, parts: best.K.parts, end: best.end };
+  }
+  // the finish as rows [moves, label] in the UD frame, in the order they are played
+  function rows(r, D){
+    const out = [];
+    if(r.type === 'ax'){
+      if(r.P.length){ const d = r.P.reduce((s, m) => cmp(s, domOf(stOf([m]))), D);
+        out.push([r.P, isHTR(d) ? 'HTR' : 'setup']); }
+      out.push([r.x, 'axis switch'], [r.R, 'finish']);
+      return out;
+    }
+    const kp = r.type === 'h1' ? [[r.parts[0], 'HTR-1s'], [r.parts[1], 'finish']]
+                               : [[r.parts[0], 'DR-2s'], [r.parts[1], 'HTR-2s'], [r.parts[2], 'finish']];
+    if(r.end){
+      if(r.P.length){ const d = r.P.reduce((s, m) => cmp(s, domOf(stOf([m]))), D);
+        out.push([r.P, isHTR(d) ? 'HTR' : 'setup']); }
+      out.push(...kp);
+    } else {
+      // the kernel first: its last part no longer ends the solve
+      out.push(...kp.slice(0, -1), [kp[kp.length - 1][0], 'DR'], [r.P, 'finish']);
+    }
+    return out;
+  }
+  return { kernels, find, rows, tab2, isHTR };
+})();
+// a DR-breaking finish for a DR twin (normal-side nm2, inverse im2, DR axis ax, the
+// UD-frame state dom), as an exact() result, if it beats `cap` moves of finish
+const BRK_SL = 2;
+function brkFinish(X0, nm2, im2, dom, ax, cap, on, budget = 1500, qcap = Infinity){
+  if(!on || cap < 1) return null;
+  const r = BRK.find(dom, cap, on, budget, qcap);
+  if(!r || r.timeout && !r.len) return null;
+  const rowsU = BRK.rows(r, dom);
+  const qt = S.qtOf([].concat(...rowsU.map(z => z[0])));
+  if(qt > qcap) return null;
+  const rows = rowsU.map(([mv, lab]) => [S.fromDomino(mv, ax), lab]);
+  const F = [].concat(...rows.map(z => z[0]));
+  // the axis switch row is named by the DR it makes, as the DR lines are
+  const k = rows.findIndex(z => z[1] === 'axis switch');
+  if(k >= 0){
+    const pre = [].concat(...rows.slice(0, k + 1).map(z => z[0]));
+    const xm = rows[k][0];
+    const b = C.FACE_AXIS[xm[xm.length - 1][0]];
+    const node = frameNode(X0, nm2.concat(pre), im2);
+    const sub = C.isDR(node, b) ? htrOf(node, b) : null;
+    rows[k][1] = 'DR (' + AX[b] + (sub ? ', ' + sub.name + ',' + sub.edges + 'e' : '') + ')';
+  }
+  const lin = reduce(nm2.concat(F, C.invertSeq(im2)));
+  const st = C.applySeq(X0, lin);
+  for(let q = 0; q < 12; q++) if(st.ep[q] !== q || st.eo[0][q]) return null;
+  for(let q = 0; q < 8; q++) if(st.cp[q] !== q || st.co[q] !== 0) return null;
+  return { F, rows, lin, type: r.type, qt };
+}
+// the rows of a DR-breaking finish with running counts from n0; the last one carries the total
+function brkRowsOf(rows, n0, total){
+  let n = n0;
+  const out = rows.map(([mv, lab]) => { n += mv.length; return [mv.join(' ') || '.', lab, n]; });
+  if(out.length) out[out.length - 1][2] = total;
+  return out;
+}
+// "U (R F')" lines -> "normal|inverse" moves before the last line (a reading's first steps)
+function prefixKey(lines){ const n = [], i = [];
+  for(const [t] of lines){ let inv = false;
+    for(const tok of String(t).replace(/[()]/g, m => ' ' + m + ' ').split(/\s+/)){
+      if(!tok || tok === '.') continue;
+      if(tok === '(') inv = true; else if(tok === ')') inv = false; else (inv ? i : n).push(tok); } }
+  return n.join(' ') + '|' + i.join(' '); }
+// keep, of the rows read from one RZP (the same key), those up to that key's shortest + span
+function spanKeep(items, keyOf, lenOf, span){
+  if(span == null) return items;
+  const min = new Map(), ks = items.map(keyOf);
+  items.forEach((e, j) => min.set(ks[j], Math.min(min.get(ks[j]) ?? 99, lenOf(e))));
+  return items.filter((e, j) => lenOf(e) <= min.get(ks[j]) + span);
+}
+function verbalise(list, lim, scramble){
+  const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+  const out = [];
+  // With per-subset limits on, the DR bound is the one the result's own subset carries,
+  // so a 12-move 4a1,4e survives while a 12-move 4b5 does not.  The limit object is
+  // rebuilt once per distinct bound rather than per result.
+  const SL = lim.subLim || null;
+  const limFor = {};
+  const seenTxt = new Set();
+  const pend = [];
+  for(const x of list){
+    const seq = x.nm.concat(x.im);
+    if(!seq.length) continue;
+    let L2 = lim;
+    if(SL){
+      // the subset's own limit replaces the DR slider, which from here on only sets how
+      // deep the exhaustive pass went
+      const s = subLimit(SL, x.subset, x.htrE);
+      const cap = s === Infinity ? lim.dr : s;
+      if(x.len > cap) continue;
+      L2 = limFor[cap] || (limFor[cap] = Object.assign({}, lim, { dr: cap }));
+    }
+    const d0 = describe(x.nm, x.im, x.axis, L2, x.htr, X0);
+    if(!d0) continue;
+    pend.push({ x, d0 });
+  }
+  // lim.span: of the DRs read from one RZP (the same moves on each side before the DR
+  // line, in the same route), keep only those up to the shortest + span moves
+  if(lim.span != null && pend.length){
+    // the moves of each side before the DR line (moves in brackets are inverse moves)
+    const sides = lines => { const n = [], i = [];
+      for(const [t] of lines){ let inv = false;
+        for(const tok of String(t).replace(/[()]/g, m => ' ' + m + ' ').split(/\s+/)){
+          if(!tok || tok === '.') continue;
+          if(tok === '(') inv = true; else if(tok === ')') inv = false; else (inv ? i : n).push(tok); } }
+      return n.join(' ') + '|' + i.join(' '); };
+    const grp = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : 'edh';
+    const keyOf = e => grp(e.d0.kind) + '|' + e.x.axis + '|' + sides(e.d0.lines.slice(0, -1));
+    const min = new Map();
+    for(const e of pend){ e.rk = keyOf(e); min.set(e.rk, Math.min(min.get(e.rk) ?? 99, e.x.len)); }
+    for(let j = pend.length - 1; j >= 0; j--) if(pend[j].x.len > min.get(pend[j].rk) + lim.span) pend.splice(j, 1);
+  }
+  // The finish of each row is an optimal DR finish (the shortest HTR among those), which
+  // takes a search per row.  Only a route's best and best+1 are shown, so the rows go in
+  // order of a lower bound on their total, and a row whose bound is past the best total
+  // found so far plus one cannot be shown and is not finished at all.
+  // The search writes every side's last quarter turn clockwise, but X and X' finish the
+  // same DR (they differ by X2, a DR move), and a half-turn relabelling changes none of
+  // the stage labels, so both twins of each side are tried; the shorter whole solution,
+  // then the shorter HTR, wins.  Only the printed letter changes.
+  // A side's last block of moves on one axis can meet the finish: a finish opening with
+  // X2 turns that block's X into X' (or cancels an X2 in it), and two opposite faces
+  // (R L') can both do so.  Every such variant of the block finishes the same DR up to a
+  // DR move, keeps every stage label (the change is a half turn on a face of the last
+  // block, which keeps every class), and is at most as long, so all of them are tried:
+  // the least "DR + optimal finish" over the variants is the row's optimum in the
+  // settings, and the exact finishes then only pick among those.
+  const blockOf = seq => {
+    const r = []; if(!seq.length) return r;
+    const ax = C.FACE_AXIS[seq[seq.length - 1][0]];
+    for(let k = seq.length - 1; k >= 0 && C.FACE_AXIS[seq[k][0]] === ax; k--)
+      r.push({ k, f: seq[k][0], a: C.MOVE_AMT[seq[k]] });
+    return r;
+  };
+  // every way to add a half turn to some faces of the last block (amount 0 drops the move)
+  const variantsOf = seq => {
+    const bl = blockOf(seq), out = [];
+    for(let m = 0; m < (1 << bl.length); m++){
+      const ed = [], s2 = seq.slice();
+      for(let j = bl.length - 1; j >= 0; j--){
+        if(!(m >> j & 1)) continue;
+        const b = bl[j], a2 = (b.a + 2) % 4;
+        ed.push({ f: b.f, a: a2 });
+        if(a2) s2[b.k] = C.mkMove(b.f, a2); else s2.splice(b.k, 1);
+      }
+      out.push({ seq: s2, ed });
+    }
+    return out;
+  };
+  // the finishes depend on the qt limits, so the cached twins carry their key
+  const qtKey = JSON.stringify(lim.qt || null);
+  const twinsOf = x => {
+    if(x.__tw && x.__twK === qtKey) return x.__tw;
+    const tw = [];
+    for(const vn of variantsOf(x.nm)) for(const vi of variantsOf(x.im)){
+      const nm2 = vn.seq, im2 = vi.seq;
+      const node = S.compose(S.invert(C.applySeq(C.initState(), im2)), C.applySeq(X0, nm2));
+      if(!C.isDR(node, x.axis)) continue;
+      const dom = S.toDomino(node, x.axis);
+      tw.push({ en: vn.ed, ei: vi.ed, nm2, im2, dom, qc: S.qtCap(dom, lim.qt),
+                flips: vn.ed.length + vi.ed.length,
+                lb: nm2.length + im2.length + S.finishLB(dom), v: undefined });
+    }
+    tw.lbMin = tw.reduce((m, t) => Math.min(m, t.lb), Infinity);
+    x.__twK = qtKey;
+    return (x.__tw = tw);
+  };
+  const exact = (x, t) => {
+    if(t.v !== undefined) return t.v;
+    // among the optimal finishes, the fewest quarter turns (counted as the qt limits
+    // count them): the least q whose capped optimum is still the optimum
+    let q = S.qtLB(t.dom);
+    const qMax = Math.min(t.qc, 24);
+    while(q < qMax && S.finishLen(t.dom, t.fl, q) < 0) q++;
+    const r = S.htrFinish(t.dom, 4, 300, t.fl, Math.min(q, t.qc));
+    if(!r) return (t.v = null);
+    const hf = { nm: S.fromDomino(r.nm, x.axis), im: S.fromDomino(r.im, x.axis),
+                 fin: S.fromDomino(r.fin, x.axis), htr: r.htr };
+    // the whole solution as one line, with the cancellations at the DR / finish joints
+    const tot = reduce(t.nm2.concat(hf.nm, hf.fin, C.invertSeq(hf.im), C.invertSeq(t.im2))).length;
+    const qt = S.qtOf(r.nm.concat(r.fin, C.invertSeq(r.im)));      // in the DR frame
+    return (t.v = { en: t.en, ei: t.ei, hf, tot, qt, flips: t.flips, lin: {} });
+  };
+  const grpOf = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : 'edh';
+  // DR-breaking finishes can beat the DR-move bound, so with them on, rows up to BRK_SL
+  // moves past what can show are still looked at
+  const BON = lim.brk && (lim.brk.h1 || lim.brk.ax || lim.brk.h2) ? lim.brk : null;
+  const BSL = 0;
+  const D = t => t.nm2.length + t.im2.length;
+  const loT = t => D(t) + t.fl;
+  // pass 1: rows by their cheap bound; the exact finish length of every twin that can
+  // still matter, which bounds each route's best total from above as it goes
+  const up = {};
+  for(const e of pend) e.tw = twinsOf(e.x);
+  pend.sort((u, v) => u.tw.lbMin - v.tw.lbMin);
+  const live = [];
+  for(const e of pend){
+    const g = e.g = grpOf(e.d0.kind), Bu = up[g] ?? Infinity;
+    if(!lim.allFinish && e.tw.lbMin - BSL > Bu + 1) continue;
+    let lo = Infinity, hi = Infinity;
+    for(const t of e.tw){
+      if(!lim.allFinish && t.lb - BSL > Bu + 1) continue;
+      // the finish is only looked for as deep as can still reach the best + 1; a miss is
+      // remembered with its depth, so a later, deeper need searches again
+      const cap = lim.allFinish || Bu === Infinity ? 20 : Bu + 1 + BSL - D(t);
+      if(t.fl === undefined || (t.fl < 0 && t.flCap < cap)){ t.fl = S.finishLen(t.dom, cap, t.qc); t.flCap = cap; }
+      if(t.fl < 0) continue;
+      lo = Math.min(lo, loT(t)); hi = Math.min(hi, D(t) + t.fl);
+    }
+    if(lo === Infinity) continue;
+    e.lo = lo; e.hi = hi; live.push(e);
+    if(hi < Bu) up[g] = hi;
+  }
+  // pass 2: rows by their exact lower bound; route only the twins that can reach the
+  // row's best, and only rows that can reach the route's best + 1
+  live.sort((u, v) => u.lo - v.lo || u.hi - v.hi);
+  const bestOf = {};
+  for(const e of live){
+    const B = Math.min(bestOf[e.g] ?? Infinity, up[e.g] ?? Infinity);
+    if(!lim.allFinish && e.lo - BSL > B + 1) continue;
+    const vs = [];
+    for(const t of e.tw){
+      if(t.fl === undefined || t.fl < 0 || (!lim.allFinish && loT(t) - BSL > e.hi)) continue;
+      if(loT(t) <= e.hi){ const v = exact(e.x, t); if(v) vs.push(v); }
+    }
+    // ties: fewer quarter turns in the finish, the shorter HTR, the finish that needs no
+    // cancellation, then fewer changed letters
+    const fLen = v => v.hf.nm.length + v.hf.im.length + v.hf.fin.length;
+    vs.sort((u, v) => u.tot - v.tot || (u.wx || 0) - (v.wx || 0) || u.qt - v.qt || u.hf.htr - v.hf.htr || fLen(u) - fLen(v) || u.flips - v.flips);
+    if(!vs.length) continue;
+    const tot = emitOne(e.x, e.d0, vs[0]);
+    if(tot != null && tot < (bestOf[e.g] ?? Infinity)) bestOf[e.g] = tot;
+    e.done = tot;
+  }
+  // pass 3, DR-breaking: with each route's best known, every twin that a breaking finish
+  // could bring to the best + 1 (and below the row's own finish) is searched once, with
+  // that as the cap
+  if(BON) for(const e of pend){
+    if(!e.g) e.g = grpOf(e.d0.kind);
+    const B = lim.allFinish ? Infinity : bestOf[e.g] ?? up[e.g] ?? Infinity;
+    if(e.tw.lbMin - BRK_SL > B + 1) continue;
+    let bv = null;
+    for(const t of e.tw){
+      // the twin's DR-move finish (or its bound when it was never needed): a breaking one
+      // saves at most BRK_SL moves on the rows looked at
+      const lo = t.fl !== undefined && t.fl >= 0 ? D(t) + t.fl : t.lb;
+      if(lo - BRK_SL > B + 1) continue;
+      const lim2 = Math.min(e.done != null ? e.done - 1 : Infinity, B + 1);
+      const cap = Math.min(t.fl !== undefined && t.fl >= 0 ? t.fl - 1 : 20, lim2 - D(t), 20);
+      if(cap < 5) continue;
+      const b = brkFinish(X0, t.nm2, t.im2, t.dom, e.x.axis, cap, BON, 1500, t.qc);
+      if(!b) continue;
+      const v = { en: t.en, ei: t.ei, tot: b.lin.length, qt: b.qt, flips: t.flips, lin: {},
+                  wx: D(t) + b.F.length - b.lin.length, hf: { nm: b.F, im: [], fin: [], htr: 0, brk: b } };
+      if(!bv || v.tot < bv.tot || (v.tot === bv.tot && v.wx < bv.wx)) bv = v;
+    }
+    if(bv && (e.done == null || bv.tot < e.done)){
+      const tot = emitOne(e.x, e.d0, bv);
+      if(tot != null && tot < (bestOf[e.g] ?? Infinity)) bestOf[e.g] = tot;
+    }
+  }
+  function emitOne(x, d0, V){
+    // apply the chosen variant to the printed reading: each changed face is the last move
+    // of that face on its side (the stage rewrite never moves it past another face), in the
+    // sequence and in the line that prints it; a dropped half turn also lowers the counts
+    // of that line and the ones after it
+    const lines = d0.lines.map(l => l.slice());
+    const editIn = (seq, ed, inv) => {
+      const out = seq.slice();
+      for(const { f, a } of ed){
+        let k = -1; for(let j = out.length - 1; j >= 0; j--) if(out[j][0] === f){ k = j; break; }
+        if(k < 0) continue;
+        const mv = out[k];
+        if(a) out[k] = C.mkMove(f, a); else out.splice(k, 1);
+        for(let li = lines.length - 1; li >= 0; li--){
+          const t = lines[li][0];
+          const o = t.indexOf('('), nPart = (o < 0 ? t : t.slice(0, o)).trim(),
+                iPart = o < 0 ? '' : t.slice(o).replace(/[()]/g, '').trim();
+          const toks = (inv ? iPart : nPart).split(' ').filter(z => z && z !== '.');
+          const j = toks.lastIndexOf(mv);
+          if(j < 0) continue;
+          if(a) toks[j] = C.mkMove(f, a); else toks.splice(j, 1);
+          const nTxt = inv ? nPart.replace(/^\.$/, '') : toks.join(' ');
+          const iTxt = inv ? toks.join(' ') : iPart;
+          lines[li][0] = [nTxt, iTxt ? '(' + iTxt + ')' : ''].filter(Boolean).join(' ') || '.';
+          if(!a) for(let lj = li; lj < lines.length; lj++) lines[lj][2] -= 1;
+          break;
+        }
+      }
+      return out;
+    };
+    const d = { ...d0, lines };
+    const dn = V.en.length ? editIn(d0.nm, V.en, false) : d0.nm;
+    const di = V.ei.length ? editIn(d0.im, V.ei, true) : d0.im;
+    const hf = V.hf;
+    // linear solution: DR normal moves, HTR normal moves, the finish, then the inverse
+    // side read backwards (HTR inverse moves first, DR inverse moves last)
+    const fin = hf.nm.concat(hf.fin, C.invertSeq(hf.im));
+    const lk = dn.join(' ') + '|' + di.join(' ');
+    if(V.lin[lk] === undefined){
+      const r = reduce(dn.concat(fin, C.invertSeq(di)));
+      const st = C.applySeq(X0, r);
+      let ok = true;
+      for(let q = 0; q < 12 && ok; q++) if(st.ep[q] !== q || st.eo[0][q]) ok = false;
+      for(let q = 0; q < 8 && ok; q++) if(st.cp[q] !== q || st.co[q] !== 0) ok = false;
+      V.lin[lk] = ok ? r : null;
+    }
+    const lin = V.lin[lk];
+    if(!lin) return;
+    // Written order: the shorter side of the HTR first, then the longer side, and the
+    // finish continues on the longer side so the line reads straight on.  A tie goes to
+    // the normal side; with no HTR moves at all the finish stays on the side the DR
+    // stage ended on.
+    const drInv = d.lines[d.lines.length - 1][0].startsWith('(');
+    const fw = hf.brk ? { finText: hf.nm.join(' ') || '.', htrText: '', restText: '', htrLen: 0 }
+                      : finWrite(hf, drInv), finText = fw.finText;
+    // two search rows can print the very same reading (the same moves found from both
+    // ends); show it once
+    const key = d.lines.map(l => l[0]).join('|') + '|' + finText;
+    if(seenTxt.has(key)) return;
+    seenTxt.add(key);
+    out.push({ ...x, nm: dn, im: di, seq: dn.concat(di), lines: d.lines, kind: d.kind,
+               fin, finText, htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen,
+               htrLen: hf.htr, total: lin.length, lin,
+               ...(hf.brk ? { brk: hf.brk.type,
+                              brkRows: brkRowsOf(hf.brk.rows, d.lines[d.lines.length - 1][2], lin.length) } : {}) });
+    return lin.length;
+  }
+  out.sort((a, b) => a.total - b.total);
+  return out;
+}
+// Cancel adjacent moves, looking past the opposite face: B and B2 merge even with an F2
+// between them, since opposite faces commute.  Repeat until nothing more collapses.
+// How a finish is written.  The HTR on each side ends at that side's last quarter turn;
+// the side with the longer HTR carries the finish (a tie: the normal side, or dflt when
+// there are no HTR moves at all).  Half turns after the other side's last quarter turn
+// are not worth a switch, so they move to the end of the finish side: the linear
+// solution stays the same (N + fin + inv(I) = N + fin + inv(T) + inv(I') for I = I' T).
+// htrText / restText split the finish at the HTR for the recon option.
+function finWrite(hf, dflt){
+  const lastQ = a => { for(let k = a.length - 1; k >= 0; k--) if(C.MOVE_AMT[a[k]] !== 2) return k + 1; return 0; };
+  const qn = lastQ(hf.nm), qi = lastQ(hf.im);
+  const n = hf.nm.slice(0, qn), tn = hf.nm.slice(qn), i = hf.im.slice(0, qi), ti = hf.im.slice(qi);
+  const onInv = i.length > n.length || (!i.length && !n.length && !!dflt);
+  const par = a => a.length ? '(' + a.join(' ') + ')' : '';
+  const j = a => a.filter(Boolean).join(' ');
+  let finText, htrText, restText;
+  if(!onInv){
+    const rest = reduce(tn.concat(hf.fin, C.invertSeq(ti)));
+    finText = j([par(i), n.concat(rest).join(' ')]); htrText = j([par(i), n.join(' ')]); restText = rest.join(' ');
+  } else {
+    const rest = reduce(ti.concat(C.invertSeq(hf.fin), C.invertSeq(tn)));
+    finText = j([n.join(' '), par(i.concat(rest))]); htrText = j([n.join(' '), par(i)]); restText = par(rest);
+  }
+  return { finText: finText || '.', htrText: htrText || '.', restText: restText || '.', htrLen: n.length + i.length };
+}
+function reduce(a){
+  let o = a.slice(), again = true;
+  while(again){
+    again = false;
+    for(let i = 0; i < o.length && !again; i++){
+      for(let j = i + 1; j < o.length; j++){
+        const f = o[i][0], g = o[j][0];
+        if(g === f){
+          const t = (C.MOVE_AMT[o[i]] + C.MOVE_AMT[o[j]]) % 4;
+          const rest = o.slice(0, i).concat(o.slice(i + 1, j), o.slice(j + 1));
+          o = t ? rest.slice(0, i).concat([C.mkMove(f, t)], rest.slice(i)) : rest;
+          again = true; break;
+        }
+        if(OPP[f] !== g) break;          // a different axis blocks the merge
+      }
+    }
+  }
+  return o;
+}
+
+function run(scramble, opts){
+  const o = Object.assign({ goals:['DR'], max:{}, niss:true, axes:[0,1,2],
+                            subLim:null, lims:{ eo:4, waEo:-1, efEom:-1 }, trg:null },
+                          opts||{});
+  const out = {};
+  // progress goes to o.onFrac (0..1 over the whole call), at most every 60 ms
+  const prOld = PR_FN;
+  if(o.onFrac){ PR_FN = prThrottle(o.onFrac); PR_B = 0; PR_S = 1; }
+  try{
+  o.goals.forEach((g, gi) => prIn(gi / o.goals.length, 1 / o.goals.length, () => {
+    const lim = o.max[g] ?? (GOALS.find(x=>x.id===g)?.def ?? 8);
+    const t = Date.now();
+    // A subset whose limit runs past the slider needs its own, deeper pass.  Going one
+    // length at a time keeps the corner gate as tight as it can be: at each depth only
+    // the subsets still allowed there seed the BFS.
+    let deep = 0;
+    if(g === 'DR' && o.subLim)
+      for(const n of SUBSETS) deep = Math.max(deep, subCeil(o.subLim, n));
+    const ds = [];
+    for(let d = lim + 1; d <= Math.min(deep, SUB_MAX); d++)
+      if(SUBSETS.some(n => subCeil(o.subLim, n) >= d)) ds.push(d);
+    // the exhaustive pass takes about 60% of the time when deeper passes follow
+    const s0 = ds.length ? 0.6 : 1;
+    const r = prIn(0, s0, () => search(scramble, { max:lim, goal:g, niss:o.niss, axes:o.axes }));
+    ds.forEach((d, di) => prIn(s0 + (1 - s0) * di / ds.length, (1 - s0) / ds.length, () => {
+      const want = SUBSETS.filter(n => subCeil(o.subLim, n) >= d);
+      const extra = searchStaged(scramble, { max:d, goal:g, niss:o.niss, axes:o.axes,
+                                             want, lims:o.lims, trg:o.trg });
+      for(const x of extra) if(x.len === d) r.push(x);
+    }));
+    // A pseudo DR row found from the inverse side carries the inverse state's colour axis
+    // and layer, which inversion swaps.  Label it from the normal-frame state instead.
+    if(g === 'pseudo'){
+      const X = C.applySeq(C.initState(), C.parseScramble(scramble));
+      for(const x of r){
+        const nd = frameNode(X, x.nm, x.im);
+        for(const t of [0, 1, 2]){
+          const v = isPseudo(nd, t);
+          if(v >= 0){ x.axis = t; x.layer = v; x.coFace = null;
+                      const h = htrOf(nd, t);
+                      x.htr = (h ? h.name + ', ' : '') + 'layer ' + AX[v];
+                      x.subset = h ? h.name : null; x.htrE = null; break; }
+        }
+      }
+    }
+    r.sort((x, y) => x.len - y.len);
+    out[g] = { ms: Date.now()-t, max: Math.max(lim, Math.min(deep, SUB_MAX)), list: r };
+    prSet(1);
+  }));
+  }finally{ if(o.onFrac){ PR_FN = prOld; PR_B = 0; PR_S = 1; } }
+  return out;
+}
+//{ AX, LIMITS };
+
+
+  const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
+  if(G) G.__DRCORE={run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+    SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
+    // the finish tables the page itself reads the DR rows with (about a second to build)
+    warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
+    // the qt bounds (about 1.3 s), built apart so the page does not stall twice as long
+    warmQt:()=>{ try{ S.finishLen(S.toDomino(C.initState(), 0), 20, 0); }catch(e){} },
+    // run fn with its progress (0..1) going to cb
+    withProg:(fn, cb)=>{ const old = PR_FN; PR_FN = prThrottle(cb); PR_B = 0; PR_S = 1;
+      try{ return fn(); } finally{ PR_FN = old; PR_B = 0; PR_S = 1; } }};
+}
+__drEngine();
+
+// ==== background search ====
+// The searches take seconds, so they run in a Web Worker built from the engine's own
+// source; the page keeps answering clicks meanwhile.  Every job also has a main-thread
+// version, used whenever a worker cannot be started or fails, so nothing depends on it.
+function __drWorkerMain(){
+  const A = self.__DRCORE;
+  self.onmessage = (ev) => {
+    const { id, op, a } = ev.data;
+    try{
+      self.postMessage({ id, ok:true, out: __drJob(A, op, a,
+        (label, frac) => self.postMessage({ id, progress: label, frac })) });
+    }catch(e){ self.postMessage({ id, ok:false, err: String((e && e.message) || e) }); }
+  };
+}
+// one unit of search work; runs the same way in the worker and on the page
+// prog(label, frac): a new status line (or null to keep it) and how far the job is (0..1)
+function __drJob(A, op, a, prog){
+  // build one family's pruning tables ahead of time (a one-move search does just that)
+  if(op === 'warm'){ A.run('', { goals:[a.g], max:{[a.g]:1}, niss:false }); return null; }
+  const frac = (b, s) => f => prog(null, b + s * f);
+  if(op === 'rowFin') return A.rowFinish(a.x, a.scr, a.g, a);
+  if(op === 'feFin'){
+    // DR-Xs: slice fix and finish for the shortest rows of each family, cached on them;
+    // progress counts rows over all the families
+    // with the Slice EO -> RZP-Xs reading on, only the rows it reads are finished
+    const gs = Object.keys(a.lists);
+    const pick = {};
+    for(const g of gs){
+      const L = a.lists[g], ix = [];
+      for(let i = 0; i < L.length && ix.length < a.max; i++){
+        const co = a.xs && a.xs.co;
+        if(a.xs && (a.xs.on || (co && co.on))){ let r = null;
+          if(a.xs.on){ try{ r = A.xsRead({ ...L[i], goal: g }, a.scr, a.xs); }catch(e){} }
+          if(!r && co && co.on && __coLib().coRead(L[i].nm, L[i].im, co)) r = true;
+          if(!r) continue; }
+        ix.push(i);
+      }
+      pick[g] = ix;
+    }
+    // Only the best total and the ones a move longer are shown, so the rows are finished
+    // hopeful ones first and each only within the best so far + 1.  First every row's slice
+    // fixes and their lower bound (cheap), then the rows in order of that bound; a row that
+    // cannot reach the cap is dropped.  The rows that can are finished exactly as before,
+    // so the best and +1 lists come out the same (checked on 3 scrambles, 194 rows).
+    const rows = [];
+    for(const g of gs) for(const i of pick[g]) rows.push({ g, x: a.lists[g][i] });
+    const N = Math.max(1, rows.length);
+    prog('finishing DR-Xs \u2014 slice fixes', 0);
+    const fx = a.fx || A.FX_DEF;
+    rows.forEach((r, j) => {
+      try{ r.ord = A.fePool(r.x, a.scr, r.g, fx).lb; }catch(e){ r.ord = 99; }
+      // with no limit a longer fix may beat the pool's bound: it orders the rows but
+      // never drops one (each row's own exact pass prunes against the cap instead)
+      r.lb = fx.mode === 'none' ? 0 : r.ord;
+      prog(null, 0.25 * (j + 1) / N);
+    });
+    rows.sort((u, v) => u.ord - v.ord);
+    let best = Infinity;
+    rows.forEach((r, j) => {
+      if(j % 5 === 0) prog('finishing DR-Xs \u2014 ' + j + ' / ' + rows.length, 0.25 + 0.75 * j / N);
+      if(r.lb > best + 1){ if(r.x.__ff === undefined) r.x.__ff = null; delete r.x.__fp; return; }
+      try{ const f = A.withProg(() => A.feFinish(r.x, a.scr, r.g, fx, a.qt, best + 1),
+                                fr => prog(null, 0.25 + 0.75 * (j + fr) / N));
+           if(f && f.total < best) best = f.total; }
+      catch(e){ r.x.__ff = null; }
+    });
+    prog(null, 1);
+    return a.lists;
+  }
+  if(op === 'zcFin'){
+    // DR-0cXe: the DR step and the optimal finish, for the rows the route reads, hopeful
+    // ones first and each only within the best so far + 1 (as for DR-Xs)
+    const fx = a.fx || A.ZX_DEF, rows = [];
+    for(const g of Object.keys(a.lists)){
+      let n = 0;
+      for(const x of a.lists[g]){
+        if(x.len > a.lim[g] || n >= a.max) continue;
+        const xg = { ...x, goal: g };
+        let r = null; try{ r = A.zcRead(xg, a.scr, a.set); }catch(e){}
+        if(!r) continue;
+        n++; rows.push({ x, xg, r });
+      }
+    }
+    // from one RZP only up to its shortest + span (the rest are not finished or shown)
+    if(a.set && a.set.span != null){
+      const kept = new Set(A.spanKeep(rows, e => e.xg.goal + '|' + A.prefixKey(e.r.lines.slice(0, -1)),
+                                      e => e.x.len, a.set.span));
+      for(const e of rows) if(!kept.has(e)) e.x.__zf = null;
+      rows.splice(0, rows.length, ...rows.filter(e => kept.has(e)));
+    }
+    const N = Math.max(1, rows.length);
+    rows.forEach((r, j) => {
+      if(j % 5 === 0) prog('finishing DR-0cXe \u2014 DR steps ' + j + ' / ' + rows.length, 0.4 * j / N);
+      try{ r.ord = A.zcPool(r.xg, a.scr, fx).lb; }catch(e){ r.ord = 99; }
+    });
+    rows.sort((u, v) => u.ord - v.ord);
+    let best = Infinity;
+    rows.forEach((r, j) => {
+      if(j % 5 === 0) prog('finishing DR-0cXe \u2014 ' + j + ' / ' + rows.length, 0.4 + 0.6 * j / N);
+      let f = r.x.__zf !== undefined ? r.x.__zf : null;     // kept from an earlier search
+      if(r.ord <= best + 1){
+        try{ f = A.zcFinish(r.xg, a.scr, a.set, fx, a.qt, best + 1); }catch(e){ f = null; }
+      }
+      r.x.__zf = f;
+      if(f && f.total < best) best = f.total;
+    });
+    prog(null, 1);
+    return a.lists;
+  }
+  if(op === 'DR') return A.run(a.scr, { ...a.opt, onFrac: frac(0, 1) }).DR.list;
+  // the finishing work after the search gets its share of the bar
+  const sh = a.g === 'pseudo' ? 0.55 : a.feMax ? 0.4 : 1;
+  const r = A.run(a.scr, { ...a.opt, onFrac: frac(0, sh) })[a.g];
+  if(a.g === 'pseudo'){
+    prog('finishing pseudo DR from EO', sh);
+    try{ r.route = { key: JSON.stringify(a.ps),
+                     val: A.withProg(() => A.pseudoRoute(r.list, a.ps, a.scr), frac(sh, 1 - sh)) }; }
+    catch(e){ r.route = null; }
+  }
+  if(a.feMax){
+    // DR-Xs: slice fix and finish for the shortest rows, cached on them
+    const n = Math.min(r.list.length, a.feMax);
+    for(let i = 0; i < n; i++){
+      prog(i % 5 === 0 ? 'finishing ' + a.label + ' \u2014 ' + i + ' / ' + n : null, sh + (1 - sh) * i / n);
+      try{ A.feFinish(r.list[i], a.scr, a.g, a.fx || A.FX_DEF, a.qt); }catch(e){ r.list[i].__ff = null; }
+    }
+  }
+  prog(null, 1);
+  return r;
+}
+let __W = null, __Wbroken = false, __Wseq = 0;
+const __Wpend = new Map();
+// The pruning tables take a few seconds per family the first time.  Once the page is up,
+// the worker builds them one family at a time while nothing else is queued, so the first
+// search does not pay for them.  A search started meanwhile waits for at most the one
+// family being built.
+const __warmQ = ['DR', 'fe1s', 'pseudo', '0c2e', '0c4e'];   // fe2s, fe3s share fe1s's tables
+let __warmOn = false;
+function engineWarm(){
+  if(__warmOn) return;
+  __warmOn = true;
+  const next = () => {
+    if(!__warmQ.length || __Wbroken) return;
+    if(__Wpend.size){ setTimeout(next, 500); return; }
+    const g = __warmQ.shift();
+    callEngine('warm', { g }).then(next, next);
+  };
+  if(engineWorker()) setTimeout(next, 300);
+}
+function engineWorker(){
+  if(__W || __Wbroken) return __W;
+  try{
+    const src = __drEngine.toString() + '\n__drEngine();\n' + __coLib.toString() + '\n' + __drJob.toString()
+              + '\n(' + __drWorkerMain.toString() + ')();';
+    const url = URL.createObjectURL(new Blob([src], { type:'text/javascript' }));
+    const w = new Worker(url);
+    w.onmessage = ev => {
+      const m = ev.data, p = __Wpend.get(m.id);
+      if(!p) return;
+      if('progress' in m || 'frac' in m){
+        if(m.progress != null && p.onProg) p.onProg(m.progress);
+        if(m.frac != null && p.onFrac) p.onFrac(m.frac);
+        return; }
+      __Wpend.delete(m.id);
+      if(m.ok) p.res(m.out); else p.fallback();      // retried on the page
+    };
+    // a worker that cannot even load (blocked, or the source does not stand alone) is
+    // given up for good, and whatever it held is redone on the page
+    w.onerror = ev => {
+      if(ev && ev.preventDefault) ev.preventDefault();
+      __Wbroken = true; __W = null;
+      try{ w.terminate(); }catch(e){}
+      const ps = [...__Wpend.values()]; __Wpend.clear();
+      for(const p of ps) p.fallback();
+    };
+    __W = w;
+  }catch(e){ __Wbroken = true; __W = null; }
+  return __W;
+}
+// Stop: the worker is thrown away mid-job (its tables go with it and are rebuilt on the
+// next search) and every job it held ends with STOPPED.  On the page (no worker) a job
+// cannot be cut short; the search then stops before the next job.
+const STOPPED = '__stopped';
+function stopEngine(){
+  const w = __W; if(!w) return;
+  __W = null;
+  try{ w.terminate(); }catch(e){}
+  const ps = [...__Wpend.values()]; __Wpend.clear();
+  for(const p of ps) p.rej && p.rej(new Error(STOPPED));
+}
+function callEngine(op, a, onProg, onFrac){
+  const A = typeof window!=='undefined' ? window.__DRCORE : null;
+  // warming up is only worth it off the page; on the page it would just block it
+  const local = op === 'warm' ? () => Promise.resolve(null)
+                              : () => new Promise((res, rej) => setTimeout(() => {
+    try{ res(__drJob(A, op, a, (l, f) => { if(l != null && onProg) onProg(l);
+                                           if(f != null && onFrac) onFrac(f); })); }catch(e){ rej(e); }
+  }, 20));
+  const w = engineWorker();
+  if(!w) return local();
+  return new Promise((res, rej) => {
+    const id = ++__Wseq;
+    __Wpend.set(id, { res, rej, onProg, onFrac, fallback: () => local().then(res, rej) });
+    try{ w.postMessage({ id, op, a }); }
+    catch(e){ __Wpend.delete(id); local().then(res, rej); }
+  });
+}
+
+const AX = ['UD','RL','FB'];
+const LABEL = { DR:'DR', fe1s:'DR-1s', fe2s:'DR-2s', fe3s:'DR-3s', pseudo:'pseudo DR',
+                '0c2e':'DR-0c2e', '0c4e':'DR-0c4e', '0c8e':'DR-0c8e' };
+const CAP   = { DR:14, fe1s:10, fe2s:10, fe3s:10, pseudo:11, '0c2e':9, '0c4e':9, '0c8e':9 };
+const CSS = `
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+  .wrap{--bg:#15171c;--panel:#1c1f26;--sunk:#111318;--line:#2a2e38;--line2:#3a3f4c;
+    --txt:#f0f2f6;--mut:#aeb5c3;--dim:#828a9b;
+    --eo:#76b4ff;--rzp:#f0995b;--dr:#6fc884;--htr:#cbb042;--fin:#df92d8;--err:#ff8a80;
+    --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+    background:var(--bg);color:var(--txt);min-height:100vh;width:100%;
+    padding:1.4rem 1.5rem 3rem;
+    font-family:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
+    font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  .wrap,.wrap *,.wrap *::before,.wrap *::after{box-sizing:border-box}
+  :where(.wrap) button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+  .wrap :focus-visible{outline:2px solid var(--txt);outline-offset:2px;border-radius:4px}
+  .shell{max-width:1240px;margin:0 auto}
+  /* Object size: the content and the dialogs scale, the page background stays full size */
+  .shell, .modal-bg{zoom:var(--z,1)}
+  .wrap.sz-s{font-size:13px} .wrap.sz-l{font-size:16px}
+  .wrap.light{--bg:#f4f5f7;--panel:#ffffff;--sunk:#f7f8fa;--line:#dfe2e8;--line2:#c3c8d1;
+    --txt:#14171d;--mut:#4a505d;--dim:#6f7684;--eo:#2e69b2;--rzp:#a05000;--dr:#1d7d3e;--htr:#816600;
+    --fin:#914a8c;--err:#c62828}
+  .wrap .top-set{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;padding:0;line-height:0}
+
+  /* top: title, then the scramble with its Search button and progress */
+  .top{display:flex;align-items:center;gap:.9rem;margin-bottom:.9rem}
+  .top h1{font-size:1.15rem;font-weight:700;margin:0;letter-spacing:-.01em}
+  .top p{margin:0;color:var(--mut);font-size:.85rem}
+  .scr{margin-bottom:1.3rem}
+  .scr-box{position:relative;display:flex;align-items:stretch;background:var(--sunk);
+    border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .scr-box:focus-within{border-color:var(--line2)}
+  .scr-box input{flex:1;min-width:0;background:transparent;border:0;outline:0;
+    padding:.85rem 1rem;color:var(--txt);font-family:var(--mono);font-size:.95rem;
+    letter-spacing:.01em}
+  .scr-box input::placeholder{color:var(--dim)}
+  .go{margin:.35rem;padding:0 1.3rem;border-radius:7px;background:var(--txt);
+    color:var(--bg);font-weight:600;white-space:nowrap}
+  .go:hover:not(:disabled){opacity:.88}
+  .go:disabled{opacity:.5;cursor:default}
+  .go.stop{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line2)}
+  .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--dr);
+    transition:width .12s linear}
+  .scr-st{display:flex;justify-content:space-between;gap:1rem;min-height:1.3rem;
+    margin-top:.35rem;font-size:.8rem;color:var(--mut)}
+  .scr-st .pc{font-family:var(--mono);color:var(--txt)}
+  .scr-st .err{color:var(--err)}
+
+  /* two columns: settings on the left, results on the right */
+  .main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:1.4rem;
+    align-items:start}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:.9rem .95rem 1rem}
+  .set{align-self:start}
+  .set-ft{display:flex;justify-content:flex-end;gap:.6rem;margin-top:.9rem}
+  .link{color:var(--mut);font-size:.8rem}
+  .link:hover{color:var(--txt)}
+
+  /* segmented control */
+  .seg{display:flex;background:var(--sunk);border:1px solid var(--line);border-radius:8px;
+    padding:2px;gap:2px}
+  .seg button{flex:1;padding:.4rem .5rem;border-radius:6px;font-size:.82rem;
+    color:var(--mut);white-space:nowrap}
+  .seg button:hover{color:var(--txt)}
+  .seg button.on{background:var(--line);color:var(--txt);font-weight:600}
+  .seg.sm button{padding:.22rem .45rem;font-size:.76rem}
+  .seg.inline{display:inline-flex}
+
+  /* switch */
+  .sw{position:relative;width:30px;height:17px;border-radius:999px;background:var(--sunk);
+    box-shadow:inset 0 0 0 1px var(--line2);flex:none;transition:background .15s}
+  .sw span{position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
+    background:var(--mut);transition:transform .15s,background .15s}
+  .sw.on{background:var(--txt)}
+  .sw.on span{transform:translateX(13px);background:var(--bg)}
+  .dim-t{opacity:.4}
+  .chk-l{display:inline-flex;align-items:center;gap:.45rem}
+  .stg-q,.br-q{display:inline-flex;align-items:center;margin:0 .4rem}
+  .stg-hd .stg-q{margin-right:auto}
+  .br-hd.hq .br-tg{flex:0 1 auto}
+  .br-hd.hq .br-q{margin:0 auto 0 0}
+  .qm{width:.75rem;height:.75rem;border-radius:50%;border:1px solid var(--dim);background:none;color:var(--dim);opacity:.6;
+      font:600 .5rem/1 inherit;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+  .qm.on{opacity:1;color:var(--mut);border-color:var(--mut)}
+  .qm:focus-visible{outline:2px solid var(--eo);outline-offset:2px}
+  .tip{position:fixed;z-index:1000;transform:translateY(-100%);max-width:min(330px,calc(100vw - 16px));
+       background:#3d3d3f;color:#fff;border-radius:9px;padding:.7rem .9rem;font-size:.92rem;line-height:1.45;
+       box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none}
+  .tip.below{transform:none}
+  .tip p{margin:0 0 .45rem}
+  .tip .tip-eg{color:#fff;font:.88em/1.5 'IBM Plex Mono',ui-monospace,monospace;white-space:pre-wrap}
+  .chk{display:flex;align-items:center;justify-content:space-between;gap:.6rem;
+    font-size:.82rem;color:var(--mut);padding:.3rem 0;min-height:2rem}
+
+  /* a route: header with its switch, then its stages on a rail */
+  .route{border-top:1px solid var(--line);padding:.7rem 0 .2rem}
+  .route:first-of-type{border-top:0}
+  .route-hd{display:flex;align-items:center;gap:.6rem}
+  .route-tg{flex:1;display:flex;align-items:baseline;gap:.5rem;text-align:left;min-width:0}
+  .route-t{flex:1;margin:0;font-weight:600;font-size:.92rem;white-space:nowrap}
+  .route-f{color:var(--dim);font-size:.78rem;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis}
+  .car{display:inline-flex;align-items:center;justify-content:center;flex:none;width:1.25rem;height:1.25rem;
+    border-radius:5px;color:var(--mut);align-self:center}
+  .car.open{transform:rotate(90deg)}
+  .acc{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s ease}
+  .acc.open{grid-template-rows:1fr}
+  .acc-in{min-height:0;overflow:hidden}
+  @media (prefers-reduced-motion: reduce){ .acc{transition:none} }
+  button:hover > .car{background:var(--line);color:var(--txt)}
+  @media (prefers-reduced-motion: reduce){ .car{transition:none} }
+  .route.off .rail{opacity:.5}
+  .rail{position:relative;margin:.7rem 0 .3rem;padding-left:1.3rem}
+  .rail::before{content:"";position:absolute;left:5px;top:.6rem;bottom:1rem;width:1px;
+    background:#4a5060}
+  .stg{position:relative;padding-bottom:.85rem}
+  .stg:last-child{padding-bottom:.2rem}
+  .stg-hd{display:flex;align-items:center;gap:.55rem;margin-bottom:.35rem}
+  .stg-dot{position:absolute;left:calc(-1.3rem + 1px);top:.42rem;width:9px;height:9px;
+    border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--panel)}
+  .stg-name{font-weight:600;font-size:.86rem;color:var(--c)}
+  .stg-hd .sw{margin-left:auto}
+  .stg.off .stg-body{opacity:.45}
+  .stg-body > * + *{margin-top:.45rem}
+  .alt > * + *{margin-top:.45rem}
+  .alt-name{font-weight:600;font-size:.86rem;color:var(--c)}
+  .stg-body > .alt-or{margin-top:.4rem}
+  .stg-body > .alt-or + .alt{margin-top:.2rem}
+  .alt-or{text-align:center;color:var(--dim);font-size:.74rem}
+  /* ways into a route: each hangs off the route's line on a short line of its own
+     (├─), with its own stages; the route's line runs on to the stages they share */
+  .br-lbl{font-size:.74rem;color:var(--dim);margin:0 0 .3rem}
+  .br{position:relative;margin:0 0 .55rem}
+  .br-hd{position:relative;display:flex;align-items:center;gap:.5rem}
+  /* a way's open / closed mark sits on the route's line, where the stage dots are */
+  .br-hd .car{position:absolute;left:calc(-1.3rem + 5.5px - .625rem);top:50%;margin-top:-.625rem;
+    background:var(--panel)}
+  .br-hd button:hover > .car{background:var(--line)}
+  .br-tg{flex:1;display:flex;align-items:center;gap:.4rem;min-width:0;text-align:left;padding:.15rem 0}
+  .br-txt{display:flex;flex-direction:column;min-width:0;gap:.05rem}
+  .br-l1{display:flex;align-items:baseline;gap:.45rem;min-width:0}
+  .br-n{font-weight:600;font-size:.86rem;color:var(--txt);white-space:nowrap}
+  .br-tag{font-size:.72rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .br-s{font-size:.74rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .br.off .br-tg, .br.off .br-rail{opacity:.45}
+  /* a way's stages sit on the route's own line, with the stages they lead to */
+  .br-rail{position:relative;margin:.5rem 0 0}
+  /* the fold clips its content: reach left over the route's line so the dots show */
+  .br .acc-in{margin-left:-1.3rem;padding-left:1.3rem}
+  .br-rail .stg:last-child{padding-bottom:.35rem}
+  .alt-hd{display:flex;align-items:center;gap:.55rem}
+  .alt-hd .sw{margin-left:auto}
+  .alt.off > :not(.alt-hd){opacity:.45}
+  .note{color:var(--mut);font-size:.78rem;margin:0}
+
+  /* move-count meter: one cell per move */
+  .mtr-hd{display:flex;justify-content:flex-end;align-items:baseline;font-size:.78rem;
+    color:var(--mut);margin-bottom:.25rem}
+  .watrg code{font-family:var(--mono);margin-right:.5em;color:var(--txt)}
+  .mtr-v{font-family:var(--mono);font-weight:600;font-size:.9rem;color:var(--c)}
+  .mtr{display:flex;gap:2px;height:14px;cursor:pointer;touch-action:none;border-radius:3px}
+  .mtr .z{flex:0 0 8px;border-radius:2px;background:var(--line)}
+  .mtr .z.f{background:var(--c);opacity:.45}
+  .mtr .c{flex:1;border-radius:2px;background:var(--line)}
+  .mtr .c.f{background:var(--c)}
+  .mtr .c.k5{box-shadow:inset -1px 0 0 0 var(--bg)}
+  .mtr:hover .c:not(.f){background:var(--line2)}
+
+  .opener{display:flex;align-items:center;gap:.5rem;width:100%;padding:.4rem .6rem;
+    border-radius:7px;border:1px solid var(--line);font-size:.8rem;text-align:left}
+  .opener:hover{border-color:var(--line2)}
+  .opener .cnt{color:var(--mut);font-family:var(--mono);font-size:.76rem}
+  .opener .cnt .cnt-s{font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:.8rem}
+  .opener .chev{margin-left:auto;color:var(--dim)}
+
+  .fam{border-top:1px solid var(--line);padding:.75rem 0 .2rem;--c:var(--dr)}
+  .fam:first-of-type{border-top:0}
+  .fam-hd{display:flex;align-items:center;justify-content:space-between;
+    font-weight:600;font-size:.9rem;margin-bottom:.45rem}
+  .fam.off .mtr-hd,.fam.off .mtr{opacity:.45}
+
+  /* results */
+  .res-bar{display:flex;align-items:center;gap:.8rem;margin-bottom:.9rem;flex-wrap:wrap}
+  .res-bar .seg{min-width:260px}
+  .rcard{margin-bottom:1rem}
+  .rcard-hd{display:flex;align-items:baseline;gap:.7rem;margin-bottom:.15rem}
+  .rcard-hd h2{font-size:.98rem;font-weight:600;margin:0}
+  .best{font-family:var(--mono);font-size:.9rem;color:var(--txt)}
+  .best b{font-size:1.15rem}
+  .stat{color:var(--mut);font-size:.8rem;margin:0 0 .7rem}
+  .empty{display:flex;align-items:baseline;gap:.7rem;padding:.65rem .95rem;
+    border:1px dashed var(--line);border-radius:10px;margin-bottom:.7rem;font-size:.84rem}
+  .empty b{font-weight:600}
+  .empty span{color:var(--mut)}
+
+  /* one solution: stage lines on a rail, then the whole solution with a copy button */
+  .sol{background:var(--sunk);border:1px solid var(--line);border-radius:9px;
+    padding:.7rem .85rem .6rem;margin-top:.55rem}
+  .sol-top{display:flex;align-items:flex-start;gap:.8rem}
+  .rc{flex:1;min-width:0;font-family:var(--mono);font-size:.84rem;line-height:1.75}
+  .rl{position:relative;padding-left:1.1rem;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rl::before{content:"";position:absolute;left:2px;top:.62em;width:7px;height:7px;
+    border-radius:50%;background:var(--c)}
+  .rl.lk::after{content:"";position:absolute;left:5px;bottom:calc(100% - .55em);height:1.1em;
+    width:1px;background:var(--line2)}
+  .rl.blank::before,.rl.whole::before,.rl.blank::after,.rl.whole::after{display:none}
+  .rl.whole{color:var(--mut)}
+  .rmk{color:var(--dim)}
+  .rcm{color:var(--c)}
+  .ghost.done{color:var(--dr);border-color:var(--dr)}
+  .sol-lin{display:flex;align-items:center;gap:.7rem;margin-top:.55rem;padding-top:.55rem;
+    border-top:1px solid var(--line)}
+  .sol-lin code{flex:1;font-family:var(--mono);font-size:.8rem;color:var(--mut);
+    overflow-wrap:anywhere}
+  .ghost{padding:.2rem .6rem;border:1px solid var(--line);border-radius:6px;
+    font-size:.74rem;color:var(--mut);white-space:nowrap}
+  .ghost:hover{color:var(--txt);border-color:var(--line2)}
+  .fold{display:flex;align-items:center;gap:.3rem;color:var(--mut);font-size:.8rem;
+    margin-top:.6rem}
+  .fold:hover{color:var(--txt)}
+
+  /* list view */
+  .ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;margin-bottom:.8rem}
+  .ctrl > span{display:flex;align-items:center;gap:.4rem;font-size:.76rem;color:var(--mut)}
+  .tbl{border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--sunk)}
+  .tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto) 3rem 4.3rem;gap:.9rem;
+    padding:.35rem .85rem;align-items:baseline;border-top:1px solid var(--line)}
+  .tr:first-child{border-top:0}
+  .tr.pick{cursor:pointer}
+  .tr.pick:hover{background:var(--line)}
+  .tr.pick:focus-visible{outline:2px solid var(--eo);outline-offset:-2px}
+  .tr.sel{background:var(--line)}
+  .tr-fin{padding:.6rem .7rem .8rem;border-top:1px solid var(--line);background:var(--panel)}
+  .ltab{margin-bottom:.9rem}
+  /* a setting that only matters with another one: always shown, greyed out and inert when off */
+  .dis{opacity:.4;pointer-events:none;user-select:none}
+  .dimmed{opacity:.4}
+  .stack{display:flex;flex-direction:column;gap:inherit}
+  .sub-set{margin-left:1.1rem}
+  .pref h4{margin:1rem 0 .35rem;font-size:.8rem;font-weight:600;color:var(--mut)}
+  .fmt-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;margin:.3rem 0 .6rem}
+  .fmt{padding:.45rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--sunk);
+    color:var(--mut);text-align:left}
+  .fmt code{font-family:var(--mono);font-size:.86rem}
+  .fmt.on{border-color:var(--eo);color:var(--txt)}
+  .fmt:focus-visible{outline:2px solid var(--eo);outline-offset:1px}
+  .pin.wide{width:12rem}
+  .pre-bt{display:flex;gap:.4rem}
+  .det section{padding:.2rem 0 1rem}
+  .det section + section{border-top:1px solid var(--line);padding-top:1rem}
+  .det .dsec-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem}
+  .det .dsec-hd h3{margin:0}
+  .list-hd{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+  .csv-bt{display:flex;gap:.4rem}
+  .rl.scr-l .rmv{color:var(--mut)}
+  .fam-ex{margin:.2rem 0 .4rem 1.1rem;color:var(--mut)}
+  .fam-ex code{font-family:var(--mono);font-size:.84rem}
+  .ask{width:min(26rem,calc(100% - 2rem));padding:1.1rem 1.2rem 1rem;border:1px solid var(--line2);
+    border-radius:10px;background:var(--panel);font-size:.9rem;line-height:1.5}
+  .ask p{margin:0 0 1rem}
+  .ask-bt{display:flex;justify-content:flex-end;gap:.6rem}
+  .modal-bg.mid{align-items:center}
+  .go.small{margin:0;padding:.35rem 1rem}
+  .mq{display:flex;align-items:center;gap:.5rem;margin-bottom:.6rem;background:var(--sunk);
+    border:1px solid var(--line);border-radius:8px;padding:0 .7rem}
+  .mq:focus-within{border-color:var(--line2)}
+  .mq input{flex:1;min-width:0;background:transparent;border:0;outline:0;padding:.5rem 0;
+    color:var(--txt);font-family:var(--mono);font-size:.86rem}
+  .mq input::placeholder{color:var(--dim)}
+  .mq button{color:var(--mut);font-size:.8rem;padding:.2rem .3rem}
+  .tr.th{font-size:.74rem;color:var(--dim);background:var(--panel)}
+  .tr code{font-family:var(--mono);font-size:.82rem;overflow-wrap:anywhere}
+  .tr .ty{font-size:.78rem;color:var(--mut);white-space:nowrap}
+  .tr .n{font-family:var(--mono);font-size:.82rem;text-align:right}
+  .tr .sd{font-size:.76rem;color:var(--mut)}
+  .tr .sub{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) auto;
+    gap:.1rem .9rem;padding-left:1rem;font-size:.78rem;color:var(--mut)}
+  .tr .sub code{font-size:.78rem;color:var(--txt)}
+  .more{display:inline-block;margin-top:.7rem;color:var(--mut);font-size:.8rem}
+  .more:hover{color:var(--txt)}
+
+  /* dialogs */
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;
+    align-items:flex-start;justify-content:center;padding:2.5rem 1rem}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:12px;width:100%;
+    max-width:700px;max-height:calc(100vh - 5rem);display:flex;flex-direction:column;
+    box-shadow:0 24px 70px rgba(0,0,0,.55)}
+  .modal-hd{display:flex;align-items:center;gap:.5rem;padding:.8rem 1rem;
+    border-bottom:1px solid var(--line);font-weight:600;font-size:.95rem}
+  .modal-hd > span:first-child, .modal-hd > .mback + span{margin-right:auto}
+  .mclose{font-size:1.35rem;line-height:1;color:var(--mut);padding:0 .3rem}
+  .modal-body{padding:1rem;overflow-y:auto}
+  .modal-body pre{background:var(--sunk);border:1px solid var(--line);border-radius:8px;
+    padding:.7rem .8rem;font-family:var(--mono);font-size:.78rem;line-height:1.7;
+    margin:0 0 .8rem;overflow-x:auto}
+  .trg{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:.35rem}
+  .chip:disabled{opacity:.3;cursor:default}
+  .chip{display:flex;align-items:center;gap:.5rem;padding:.4rem .65rem;border-radius:7px;
+    border:1px solid var(--line);font-size:.8rem;color:var(--mut);text-align:left}
+  .chip.on{border-color:var(--line2);background:var(--line);color:var(--txt)}
+  .chip .mv{font-family:var(--mono)}
+  .chip .k{margin-left:auto;font-size:.74rem;font-family:var(--mono);color:var(--rzp)}
+  .chip:not(.on) .k{color:var(--dim)}
+  .subgrid{display:flex;flex-direction:column;gap:.25rem}
+  .dsec-hd{display:flex;align-items:center;justify-content:space-between;gap:.8rem;font-weight:600;font-size:.86rem;margin:.2rem 0 .55rem}
+  .dsec-hd ~ .dsec-hd{margin-top:1.3rem;padding-top:1rem;border-top:1px solid var(--line)}
+  .subgrid.dimmed{opacity:.4}
+  .zrow{display:flex;align-items:center;gap:.6rem}
+  .zrow input[type=range]{width:11rem;accent-color:var(--txt)}
+  .zval{font-family:var(--mono);font-size:.8rem;min-width:3.2em;text-align:right;color:var(--mut)}
+  .modal-hd .mback{font-size:1.1rem;line-height:1;padding:.1rem .5rem;margin-right:.2rem}
+  .modal-body > .opener-sw + .opener-sw, .modal-body > .opener + .opener, .modal-body > .opener-sw + .opener{margin-top:.5rem}
+  .qtgrid{display:flex;flex-direction:column;gap:.35rem}
+  .qtsub{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
+  .qtsub .sname{font-family:var(--mono);font-size:.82rem;white-space:nowrap}
+  .qtsub .qtmin{color:var(--dim);font-size:.72rem;margin-left:.5rem}
+  .subrow{display:grid;grid-template-columns:3.4rem repeat(6,1fr);gap:.3rem;align-items:center}
+  .subrow.hd{font-size:.72rem;color:var(--dim);padding-bottom:.15rem}
+  .subrow.hd span{text-align:center}
+  .subrow.hd span:first-child{text-align:left}
+  .subrow .sname{font-family:var(--mono);font-size:.8rem}
+  .subrow input{width:100%;min-width:0;padding:.22rem .1rem;text-align:center;
+    font-family:var(--mono);font-size:.78rem;border-radius:5px;border:1px solid var(--line);
+    background:var(--sunk);color:var(--txt)}
+  .subrow input::placeholder{color:var(--dim)}
+
+  @media (max-width:1000px){
+    .wrap:not(.side) .main{grid-template-columns:minmax(0,1fr)}
+  }
+  .wrap.stack .main{grid-template-columns:minmax(0,1fr)}
+  .wrap.stack .set{max-width:640px}
+  .opener-sw{display:flex;align-items:center;gap:.6rem}
+  .opener-sw .opener{flex:1;min-width:0}
+  .opener-sw.off .opener .cnt{color:var(--dim)}
+  .pref h3{font-size:.85rem;font-weight:600;margin:1.1rem 0 .5rem;color:var(--txt)}
+  .pref h3:first-child{margin-top:0}
+  .prow{display:flex;align-items:center;justify-content:space-between;gap:.8rem;
+    font-size:.82rem;color:var(--mut);padding:.2rem 0;flex-wrap:wrap}
+  .pin{width:4.5rem;padding:.25rem .45rem;border-radius:6px;border:1px solid var(--line);
+    background:var(--sunk);color:var(--txt);font-family:var(--mono);font-size:.82rem;text-align:center}
+  .modal-body pre.prev{margin-top:.7rem;white-space:pre-wrap;word-break:break-word}
+  @media (max-width:560px){
+    .wrap{padding:.9rem 1rem 2rem;font-size:13px}
+    .top{flex-direction:column;gap:.1rem}
+    .scr-box{flex-direction:column}
+    .scr-box input,.mq input{font-size:16px}
+    .go{padding:.6rem}
+    .tr{grid-template-columns:minmax(0,1fr) 2.6rem}
+    .tr .ty{grid-column:1;white-space:normal}
+    .tr .sd{display:none}
+    .tr.th{display:none}
+    .empty{flex-direction:column;gap:.1rem}
+    .res-bar .seg{min-width:0;flex:1}
+    .modal-bg{padding:1rem .6rem}
+    .modal{max-height:calc(100vh - 2rem)}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .wrap *{transition:none!important}
+  }
+`;
+
+// ---- small controls, kept outside the main component so React keeps them mounted ----
+const STAGE_C = { eo:'var(--eo)', rzp:'var(--rzp)', dr:'var(--dr)', htr:'var(--htr)', fin:'var(--fin)' };
+// which stage a solution line belongs to, from its label
+function stageOf(lab){
+  if(lab == null) return 'dr';
+  if(lab === 'CO') return 'eo';
+  if(/^finish/.test(lab)) return 'fin';
+  if(/^HTR/.test(lab)) return 'htr';
+  if(/^(wrong-axis EO|EOM|EO\b|EO-0s8d|EO-\ds\dd|sEO|mis-sEO)/.test(lab)) return 'eo';
+  if(/^DR-0c\d+e \((UD|RL|FB)[,)]/.test(lab)) return 'dr';      // a DR-0cXe route's goal
+  if(/^\(DR-0c\d+e\)-/.test(lab)) return 'rzp';
+  if(/^slice fix/.test(lab)) return 'dr';
+  if(/^DR-\d+c\d+e/.test(lab) || /^RZP/.test(lab)) return 'rzp';
+  return 'dr';
+}
+function Switch({ on, onChange, label }){
+  return (
+    <button type="button" role="switch" aria-checked={!!on} aria-label={label}
+            className={'sw' + (on ? ' on' : '')}
+            onClick={e => { e.stopPropagation(); e.preventDefault(); onChange(!on); }}><span/></button>
+  );
+}
+function Check({ on, onChange, children, aria, help }){
+  return (
+    <div className="chk">            {/* only the switch itself toggles */}
+      <span className="chk-l"><span>{children}</span>{help && <Help k={help} name={aria || children}/>}</span>
+      <Switch on={on} onChange={onChange} label={aria || children}/>
+    </div>
+  );
+}
+// (?) help: a short note, and an example where one helps, shown when the (?) is clicked
+const HELP = {
+  eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
+  nissEO: ['Allow the EO to use both sides (normal and inverse).'],
+  eoDet: ['F B-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
+  rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
+  rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
+  during: ['Allow the moves of this step to be split between the normal and inverse sides.'],
+  wa: ['Start from an EO on another axis than the DR\'s (wrong-axis EO); a wrong-axis trigger (R, R U L, R U R) then makes the DR.'],
+  ef: ['Start from an EOM (an edge state that no axis has oriented); the RZP ends with an EO-free trigger, which makes the EO and the DR together.'],
+  eom: ['The moves until the EOM, an EO-XsYd that one of the selected EO-free triggers can finish.'],
+  dr: ['Max moves of the DR, whole solution. Details: HTR subset limits, DR-breaking finishes and From one RZP.'],
+  fin: ['Max moves: the longest whole solution shown in Best solutions, shared by every DR family. qt limits: the quarter turns allowed in the finish, per HTR subset (min qt = the fewest that subset can have).'],
+  sub: ['A move limit for each HTR subset of the DR: a DR is kept when its whole solution is within the limit of its subset.'],
+  brk: ['Also try finishes that leave the DR on the way. One is used only when it is shorter than the DR-move finish.'],
+  span: ['Among the DRs found from the same RZP, keep only those up to the shortest one + n.',
+         'shortest +1: from an RZP with a 9-move DR, an 11-move DR is not used'],
+  seo: ['Start from a slice EO, then RZP-Xs and a trigger make the DR-Xs (as EO → RZP → DR).'],
+  seoNiss: ['Allow the slice EO to use both sides.'],
+  rzpXs: ['From the end of the slice EO to the trigger of the DR-Xs.'],
+  co: ['Read the DR-Xs as CO first: take the slices out of its moves, and the rest orients the corners. Max moves counts that CO, both sides together.',
+       "R' U' B // CO\ninsert\nR' U' R L' D // DR-1s"],
+  coNiss: ['Allow the CO to have moves on both sides.'],
+  drxs: ['DR-1s / 2s / 3s: the corners are in a DR, and the edges are 1, 2 or 3 slices away from it.'],
+  fix: ['A slice (R L\') with setup moves for each slice, to get a real DR. Limit it by moves, or by moves over the shortest fix.'],
+  perSide: ['Count the shortest separately for the normal and the inverse side.'],
+  sh: ['An EO on one axis whose 4 slice edges, once in the slice, give the EO of another axis (EO-Shifting).'],
+  zc: ['DR-0cXe: the corners are in a DR and the edges are not; a move sequence like R U2 D2 L with DR moves makes it from a DR.'],
+  zcDr: ['The moves from the DR-0cXe to a real DR.'],
+  eo0: ['EO-0s8d: the 4 edges of one slice are good and the other 8 bad. A pseudo DR has an EO or an EO-0s8d.'],
+  ps: ['pseudo DR: a DR whose corner colour and layer are on different axes; up to 4 layer moves (R L U D type) make it a DR.'],
+  from: ['Show only the rows that read from this kind of EO, within its EO settings (the RZP settings are not used).'],
+  fromRzp: ['Show only the rows that read through an RZP within the RZP settings.'],
+  empty: ['What to write for a step with 0 moves.'],
+  htrLine: ['Write the finish as two lines: up to HTR, then the rest.'],
+  zeroF: ['Also write the counts that are 0 in EO-free RZP labels.', 'DR-6c6e 0fs 1fd'],
+  cf: ['color: the axis of the colour the corners are oriented to. face: the axis of the faces it points to. NISS swaps them.'],
+  fixName: ['Start the slice fix line with "slice fix".', 'slice fix, 4b2,2e'],
+  h1: ['Two opposite side quarter turns, half turns, the same two back.', "U D R2 U // HTR\nR' L // HTR-1s\nU2 R' L // finish"],
+  ax: ['DR moves into HTR, then the DR moves of another axis.', "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
+  h2: ['Two slices on two axes, one or two moves, the two slices back.', "R' L U' D // DR-2s\nR // HTR-2s\nU D' R L' // finish"],
+};
+// The note opens on a click and closes on a second click, a click anywhere else, scrolling
+// or Escape.  It has fixed coordinates, so a dialog's scrolling box does not clip it.
+function Help({ k, name }){
+  const [tip, setTip] = useState(null), btn = useRef(null);
+  const h = HELP[k];
+  const show = () => { const r = btn.current.getBoundingClientRect(), below = r.top < 190;
+    setTip({ x: Math.max(8, Math.min(r.left - 12, window.innerWidth - 340)), y: below ? r.bottom + 8 : r.top - 8, below }); };
+  useEffect(() => { if(!tip) return;
+    const off = () => setTip(null);
+    const down = e => { if(!btn.current || !btn.current.contains(e.target)) setTip(null); };
+    const key = e => { if(e.key === 'Escape'){ e.stopPropagation(); setTip(null); } };
+    window.addEventListener('scroll', off, true); window.addEventListener('resize', off);
+    document.addEventListener('pointerdown', down, true); document.addEventListener('keydown', key, true);
+    return () => { window.removeEventListener('scroll', off, true); window.removeEventListener('resize', off);
+      document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); }; }, [tip]);
+  const id = 'tip-' + k;
+  if(!h) return null;
+  return (<>
+    <button type="button" ref={btn} className={'qm' + (tip ? ' on' : '')} aria-label={'About ' + (name || k)}
+            aria-describedby={tip ? id : undefined} aria-expanded={!!tip}
+            onClick={e=>{ e.stopPropagation(); e.preventDefault(); if(tip) setTip(null); else show(); }}>?</button>
+    {tip && (
+      <div id={id} role="tooltip" className={'tip' + (tip.below ? ' below' : '')} style={{ left: tip.x, top: tip.y }}>
+        <p>{h[0]}</p>{h[1] && <div className="tip-eg">{h[1]}</div>}
+      </div>)}
+  </>);
+}
+const BRK_OPTS = [['h1', 'HTR-1s'], ['ax', '4a1,4e'], ['h2', 'HTR-2s']];
+function BrkOpts({ t, setT, off }){   // off: dimmed, but the notes still open
+  return BRK_OPTS.map(([k, name]) => (
+    <div className="chk" key={k}>
+      <span className="chk-l"><span className={off ? 'dim-t' : ''}>{name}</span><Help k={k} name={name}/></span>
+      <span className={off ? 'dis' : ''}><Switch on={t[k]} onChange={v=>setT(o=>({ ...o, [k]: v }))} label={name}/></span>
+    </div>));
+}
+function Seg({ value, options, onChange, small, inline }){
+  return (
+    <div className={'seg' + (small ? ' sm' : '') + (inline ? ' inline' : '')} role="radiogroup">
+      {options.map(([k, l]) => (
+        <button type="button" key={k} role="radio" aria-checked={value === k}
+                className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>))}
+    </div>
+  );
+}
+const CountSwitch = ({ step, onSet }) => (
+  <Seg small value={step ? 's' : 'w'} onChange={k => onSet(k === 's')}
+       options={[['w', 'whole solution'], ['s', 'per step']]}/>
+);
+// A foldable body that opens and closes smoothly (its height eases between 0 and its
+// content's); closed, it stays in the page but cannot be reached.
+const Fold = ({ open, children }) => (
+  <div className={'acc' + (open ? ' open' : '')} inert={open ? undefined : ''} aria-hidden={!open}>
+    <div className="acc-in">{children}</div>
+  </div>
+);
+// The open / closed mark of a foldable header: a chevron that turns down when open.
+const Car = ({ open }) => (
+  <span className={'car' + (open ? ' open' : '')} aria-hidden="true">
+    <svg viewBox="0 0 16 16" width="14" height="14"><path d="M6 3.5 10.5 8 6 12.5" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+  </span>
+);
+// The RZP settings of one way into a route (each first step has its own).
+const RZP_DEF = { on: true, step: true, max: 5, s: 1, niss: false };
+// trgDef: the default trigger set (each way in keeps its own; null = the default)
+function useRzp(d = RZP_DEF, trgDef = null){
+  const [on, setOn] = useState(d.on), [step, setStep] = useState(d.step);
+  const [max, setMax] = useState(d.max), [s, setS] = useState(d.s), [niss, setNiss] = useState(d.niss);
+  const [trg, setTrg] = useState(null);
+  const trgE = trg || (trgDef ? trgDef() : null);
+  return { on, setOn, step, setStep, max, setMax, s, setS, niss, setNiss, trgE, setTrg,
+           reset(){ setOn(d.on); setStep(d.step); setMax(d.max); setS(d.s); setNiss(d.niss); setTrg(null); },
+           snap(){ return { on, step, max, s, niss, trg }; },
+           load(v){ if(!v) return; if('on' in v) setOn(v.on); if('step' in v) setStep(v.step); if('max' in v) setMax(v.max);
+                    if('s' in v) setS(v.s); if('niss' in v) setNiss(v.niss); if('trg' in v) setTrg(v.trg); },
+           plain(){ return { rzpOn: on, rzpStep: step, rzp: max, rzpS: s, rzpNiss: niss, trg: trgE }; } };
+}
+// "max 4 · RZP +1": a way in, at a glance
+const laneSum = (eo, r) => 'max ' + eo + (r.on ? ' \u00b7 RZP ' + (r.step ? '+' + r.s : r.max) : ' \u00b7 no RZP');
+function RzpStage({ r, eoTop, off, onTrg }){
+  // switching whole solution <-> per step keeps the same limit where it can
+  const toStep = v => {
+    if(v === r.step) return;
+    if(v) r.setS(Math.max(0, Math.min(5, r.max - eoTop))); else r.setMax(Math.min(7, eoTop + r.s));
+    r.setStep(v);
+  };
+  return (
+    <Stage k="rzp" name="RZP" off={off || !r.on} right={<Switch on={r.on} onChange={r.setOn} label="RZP"/>}>
+      <div className={'stack' + (r.on ? '' : ' dis')}>
+        <CountSwitch step={r.step} onSet={toStep}/>
+        {r.step
+          ? <Slider label="Moves in step" value={r.s} max={5} color="var(--rzp)" plus onChange={r.setS}/>
+          : <Slider label="Max moves" value={r.max} max={7} color="var(--rzp)" onChange={r.setMax}/>}
+        <Check on={r.niss} onChange={r.setNiss}>NISS during step</Check>
+        {onTrg && r.trgE && <Opener label="Triggers" count={r.trgE.filter(Boolean).length + '/' + r.trgE.length} onClick={onTrg}/>}
+      </div>
+    </Stage>
+  );
+}
+// One of the ways into a route.  All of them hang off the route's line, each on its own
+// short line with its own stages, and the route's line runs on past them to the stages
+// they share: "start from one of these, then go on below".
+function Branch({ name, path, tag, on, setOn, sum, open, onOpen, children, help }){
+  return (
+    <div className={'br' + (on ? '' : ' off')}>
+      <div className={'br-hd' + (help ? ' hq' : '')}>
+        <button type="button" className="br-tg" onClick={onOpen} aria-expanded={open}>
+          <Car open={open}/>
+          <span className="br-txt">
+            <span className="br-l1"><span className="br-n">{path || name}</span>
+              {tag && <span className="br-tag">{tag}</span>}</span>
+          </span>
+        </button>
+        {help && <span className="br-q"><Help k={help} name={name}/></span>}
+        <Switch on={on} onChange={setOn} label={name}/>
+      </div>
+      <Fold open={open}><div className="br-rail">{children}</div></Fold>
+    </div>
+  );
+}
+// A move limit as a row of cells, one per move: click or drag to set it, arrow keys step it.
+// The narrow cell at the left is 0.
+function Slider({ label, value, max, onChange, color, plus, min = 0, show }){
+  const ref = useRef(null), drag = useRef(false);
+  const at = e => {
+    const r = ref.current.getBoundingClientRect();
+    const x = e.clientX - r.left, z = min > 0 ? 0 : 10;
+    if(x < z) return 0;
+    return Math.max(1, Math.min(max, Math.ceil((x - z) / Math.max(1, r.width - z) * max)));
+  };
+  const set = v => { v = Math.max(min, v); if(v !== value) onChange(v); };
+  const cells = [];
+  for(let k = 1; k <= max; k++)
+    cells.push(<span key={k} className={'c' + (k <= value ? ' f' : '') + (k % 5 === 0 && k < max ? ' k5' : '')}/>);
+  return (
+    <div style={{ '--c': color }}>
+      <div className="mtr-hd"><span className="mtr-v">{show ? show(value) : plus ? '+' + value : value}</span></div>
+      <div ref={ref} className="mtr" role="slider" tabIndex={0} aria-label={label}
+           aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
+           aria-valuetext={show ? String(show(value)) : undefined}
+           onPointerDown={e => { drag.current = true; try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){}
+                                 set(at(e)); }}
+           onPointerMove={e => { if(drag.current) set(at(e)); }}
+           onPointerUp={() => { drag.current = false; }}
+           onPointerCancel={() => { drag.current = false; }}
+           onKeyDown={e => {
+             const d = { ArrowLeft:-1, ArrowDown:-1, ArrowRight:1, ArrowUp:1 }[e.key];
+             if(d){ e.preventDefault(); set(Math.max(0, Math.min(max, value + d))); }
+             else if(e.key === 'Home'){ e.preventDefault(); set(0); }
+             else if(e.key === 'End'){ e.preventDefault(); set(max); }
+           }}>
+        {min === 0 && <span className={'z' + (value === 0 ? ' f' : '')}/>}{cells}
+      </div>
+    </div>
+  );
+}
+function Stage({ k, name, right, off, children, help }){
+  return (
+    <div className={'stg' + (off ? ' off' : '')} style={{ '--c': STAGE_C[k] }}>
+      <div className="stg-hd"><span className="stg-dot"/><span className="stg-name">{name}</span>
+        {help && <span className="stg-q"><Help k={help} name={name}/></span>}{right}</div>
+      <div className="stg-body">{children}</div>
+    </div>
+  );
+}
+function Route({ title, flow, on, onToggle, open, onOpen, children }){
+  return (
+    <section className={'route' + (on ? '' : ' off')}>
+      {/* always open, with no heading: the family tab above already names it */}
+      <div className="rail" aria-label={title}>{children}</div>
+    </section>
+  );
+}
+function Opener({ label, count, onClick, sw }){
+  const b = (
+    <button type="button" className="opener" onClick={onClick}>
+      <span>{label}</span><span className="cnt">{count}</span><span className="chev">&rsaquo;</span>
+    </button>
+  );
+  if(!sw) return b;
+  return <div className={'opener-sw' + (sw.on ? '' : ' off')}>{b}<Switch on={sw.on} onChange={sw.onChange} label={label}/></div>;
+}
+// General settings: how a recon is written, how the page looks, how much DR-Xs finishing
+// a search does.  Kept in the browser between visits.
+const PREF_VER = 3;
+const PREF_DEF = { ver: PREF_VER, scrLine:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
+                   famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
+                   seoName:'Slice EO', seoOther:'', misName:'misoriented sEO', misOther:'',
+                   drLabel:'bare', rzpOwn:true, rzpComma:false,
+                   align:false, full:false, fullCount:true,
+                   theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
+                   maxSolF:{ dr:24, xs:24, ps:24, zc:24 } };
+// A recon as written by the settings: one entry per stage line and the finish, with the
+// moves padded when the comments are lined up, then the whole solution if asked for.
+// the DR line's label: 'axis' DR (FB, 4b2,2e), 'sub' DR (4b2,2e), 'bare' 4b2,2e
+const DR_LAB = /^((?:slice fix \u2192 )?DR) \((UD|RL|FB), ([^)]*)\)$/;
+// a DR-Xs slice fix line is written "slice fix, " + the DR label, or the DR label alone
+function drLabel(lab, mode, fixName = true){
+  const m = DR_LAB.exec(lab);
+  if(!m) return null;
+  const pre = m[1] !== 'DR' && fixName ? 'slice fix, ' : '';
+  if(mode === 'axis') return pre + 'DR (' + m[2] + ', ' + m[3] + ')';
+  if(mode === 'sub') return pre + 'DR (' + m[3] + ')';
+  return pre + m[3];
+}
+// the goal line of DR-Xs, pseudo DR and DR-0cXe, from "pseudo DR (FB, 4b2, layer UD)" (the
+// colour axis, the corner subset, the face the colour points to; DR-0cXe has an axis only).
+// f.famSub writes the subset, f.famCF the colour and face (the axis for DR-0cXe), f.famParen
+// puts them in ( ) instead of after commas.  inv: the step to the goal was played on the
+// inverse, where colour and face trade places, so they are written as the solver sees them.
+const FAM_LAB = /^(DR-[123]s|pseudo DR|DR-0c\d+e) \((UD|RL|FB)(?:, ([0-9][a-z][0-9]*))?(?:, layer (UD|RL|FB))?\)$/;
+function famLabel(lab, f = PREF_DEF, inv = false){
+  const m = FAM_LAB.exec(lab);
+  if(!m) return null;
+  let [, n, ax, sub, face] = m;
+  const parts = [];
+  if(f.famSub !== false && sub) parts.push(sub);
+  if(f.famCF !== false){
+    if(face){ if(inv) [ax, face] = [face, ax]; parts.push(ax + '-color', face + '-face'); }
+    else parts.push(ax + '-axis');
+  }
+  if(!parts.length) return n;
+  return f.famParen !== false ? n + ' (' + parts.join(', ') + ')' : [n, ...parts].join(', ');
+}
+// the slice EO's name (sEO 0s2d / a misoriented one, 4s) and the EO axis of an EO line
+// ("EO (UD)", "EO-0s8d (FB)", "sEO 0s2d (FB, E-slice)", "EO-2s2d (FB→RL)")
+function eoLabel(lab, f = PREF_DEF){
+  let L = lab;
+  const sm = /^sEO (\d)s(\d+d.*)$/.exec(L);
+  if(sm){
+    const mis = sm[1] === '4';
+    const nm = mis ? (f.misName === 'other' ? f.misOther : f.misName) : (f.seoName === 'other' ? f.seoOther : f.seoName);
+    L = (nm == null ? 'sEO' : nm) + ' ' + sm[1] + 's' + sm[2];
+  }
+  const m = /^(.*EO[^()]*?) \(([^()]*)\)$/.exec(L);
+  if(!m) return L.trim();
+  const base = m[1].trim(), parts = m[2].split(', ');
+  if(!/^(UD|RL|FB)(→(UD|RL|FB))?$/.test(parts[0])) return L.trim();
+  if(f.eoAx !== true) return base;
+  // eoAxA: "UD-axis" (after a comma); eoAxP: in ( ).  EO (UD), EO, UD, EO, (UD-axis), EO, UD-axis
+  const P = f.eoAxA ? [parts[0] + '-axis', ...parts.slice(1)] : parts;
+  if(f.eoAxP !== false) return base + (f.eoAxA ? ', (' : ' (') + P.join(', ') + ')';
+  return base + ', ' + P.join(', ');
+}
+// a stage line "U (R F')" as its normal and inverse moves
+const mvSides = t => { const n = (t.match(/^[^()]*/) || [''])[0].trim(), i = (t.match(/\(([^()]*)\)/) || [, ''])[1].trim();
+  const tk = x => x && x !== '.' ? x.split(/\s+/) : []; return [tk(n), tk(i)]; };
+// the RZP moves written in front of the DR moves, with a comma where the RZP ends if asked
+function joinRzp(a, b, comma){
+  const [an, ai] = mvSides(a), [bn, bi] = mvSides(b);
+  const N = an.slice(), I = ai.slice();
+  if(comma){
+    let put = false;
+    if(an.length && bn.length){ N[N.length - 1] += ','; put = true; }
+    if(ai.length && bi.length){ I[I.length - 1] += ','; put = true; }
+    if(!put && an.length) N[N.length - 1] += ',';
+    else if(!put && ai.length) I[I.length - 1] += ',';
+  }
+  N.push(...bn); I.push(...bi);
+  return [N.join(' '), I.length ? '(' + I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+}
+// CO first: a move sequence with the slices taken out.  Two neighbouring turns of opposite
+// faces become a slice and one face turn (D U' = [E'] and a y', R2 L = [M2] L'), the cube
+// rotation that comes with the slice relabels every later move, and the slice is dropped:
+// the corners are the same up to that rotation, so the result is a CO sequence for the
+// same corners (the colour may now point at another face).  A 180-degree slice is taken
+// when there is a choice, then the one that leaves R, F or U.  Same-face turns are merged
+// and half turns at the end are dropped (they keep the CO).
+function __coLib(){
+const CO_CYC = { U: 'FLBR', D: 'FRBL', R: 'FUBD', L: 'FDBU', F: 'URDL', B: 'ULDR' };
+const CO_OPP = { U: 'D', D: 'U', R: 'L', L: 'R', F: 'B', B: 'F' };
+const coAmt = m => m.length === 1 ? 1 : m[1] === '2' ? 2 : 3;
+const coMv = (f, a) => { a = ((a % 4) + 4) % 4; return a === 0 ? null : f + (a === 1 ? '' : a === 2 ? '2' : "'"); };
+// the face that a rotation in face r's direction, q quarter turns, brings onto face x
+const coRel = (x, r, q) => { const c = CO_CYC[r], i = c.indexOf(x);
+  if(i < 0) return x; return c[(((i - q) % 4) + 4) % 4]; };
+function coReduce(seq){
+  let s = seq.slice();
+  const merge = () => { const o = [];
+    for(const m of s){ const t = o[o.length - 1];
+      if(t && t[0] === m[0]){ const n = coMv(m[0], coAmt(t) + coAmt(m)); o.pop(); if(n) o.push(n); }
+      else o.push(m); }
+    s = o; };
+  merge();
+  for(let guard = 0; guard < 60; guard++){
+    const i = s.findIndex((m, k) => k + 1 < s.length && CO_OPP[m[0]] === s[k + 1][0]);
+    if(i < 0) break;
+    const A = s[i][0], a = coAmt(s[i]), B = s[i + 1][0], b = coAmt(s[i + 1]);
+    // keep B: rotation in A's direction a times, slice -a; keep A: rotation in B's direction b times, slice -b
+    const opt = [{ keep: B, r: A, q: a, sl: (4 - a) % 4 }, { keep: A, r: B, q: b, sl: (4 - b) % 4 }];
+    opt.sort((u, v) => (v.sl === 2) - (u.sl === 2) || ('URF'.includes(v.keep) ? 1 : 0) - ('URF'.includes(u.keep) ? 1 : 0));
+    const o = opt[0], rest = coMv(o.keep, a + b);
+    const after = s.slice(i + 2).map(m => coRel(m[0], o.r, o.q) + m.slice(1));
+    s = s.slice(0, i).concat(rest ? [rest] : [], after);
+    merge();
+  }
+  while(s.length && s[s.length - 1][1] === '2') s.pop();
+  return s;
+}
+  // a DR-Xs row read as CO first: the CO each side reduces to, within the CO settings
+  // (max moves, both sides only with NISS CO); null when it does not fit
+  function coRead(nm, im, co){
+    if(!co || !co.on) return null;
+    const cn = coReduce(nm), ci = coReduce(im);
+    if(cn.length + ci.length > co.max) return null;
+    if(!co.niss && cn.length && ci.length) return null;
+    return { cn, ci };
+  }
+  return { coReduce, coRead };
+}
+const { coReduce, coRead } = __coLib();
+const isRzpLab = lab => /^(DR-\d+c\d+e|RZP|\(DR-0c\d+e\)-)/.test(lab);
+function reconParts(q, f = PREF_DEF){
+  let rows = q.lines.slice();
+  if(!q.noFin){
+    // the finish in one line, or split at the HTR (the HTR count is the line before it
+    // plus the HTR moves); a DR-breaking finish is written in its own steps
+    if(q.brkRows) rows.push(...q.brkRows);
+    else if(f.htrLine && q.htrText && q.restText && q.restText !== '.'){
+      const prevN = rows.length ? rows[rows.length - 1][2] : 0;
+      rows.push([q.htrText, 'HTR', prevN + (q.htrMoves || 0)], [q.restText, 'finish', q.total]);
+    } else rows.push([q.finText || q.fin.join(' '), 'finish', q.total]);
+  }
+  // DR-Xs as CO first: the steps up to the DR-Xs become the CO they reduce to, "insert",
+  // and the DR-Xs itself
+  if(q.coFirst){
+    const k = rows.findIndex(r => /^DR-[123]s /.test(r[1]));
+    if(k >= 0){
+      const N = [], I = [];
+      for(let j = 0; j <= k; j++){ const [n, i] = mvSides(rows[j][0]); N.push(...n); I.push(...i); }
+      const cn = coReduce(N), ci = coReduce(I);
+      const co = [cn.join(' '), ci.length ? '(' + ci.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+      const dx = [N.join(' '), I.length ? '(' + I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+      rows = [[co, 'CO', cn.length + ci.length], ['insert', null, null], [dx, rows[k][1], rows[k][2]], ...rows.slice(k + 1)];
+    }
+  }
+  // EO-free RZP classes: 0fs / 0fd only when asked
+  if(!f.zeroF) rows = rows.map((r, k) => k && /^EOM/.test(rows[k - 1][1]) && /^DR-/.test(r[1])
+                                        ? [r[0], r[1].replace(/ 0f[sd]/g, ''), r[2]] : r);
+  // a step of no moves: the mark (default "."), or nothing; the very first step is written
+  // on the side the solution goes on with, so (.) when that is the inverse
+  const em = f.empty == null ? '.' : f.empty;
+  rows = rows.map((r, k) => {
+    if(r[0] !== '.') return r;
+    let t = em;
+    if(k === 0 && em){
+      const nx = rows.slice(1).find(x => x[0] !== '.');
+      if(nx){ const [nn, ni] = mvSides(nx[0]); if(!nn.length && ni.length) t = '(' + em + ')'; }
+    }
+    return [t, r[1], r[2]];
+  });
+  // without an RZP line the RZP moves open the DR line (the search still went through it)
+  const rzpMode = f.rzpOwn === false ? (f.rzpComma ? 'comma' : 'merge') : 'line';
+  if(rzpMode !== 'line'){
+    const out = [];
+    for(let k = 0; k < rows.length; k++){
+      const r = rows[k], nx = rows[k + 1];
+      if(isRzpLab(r[1]) && nx && nx[1] !== 'finish' && !/^slice fix/.test(nx[1])){
+        out.push([joinRzp(r[0], nx[0], rzpMode === 'comma'), nx[1], nx[2]]); k++;
+      } else out.push(r);
+    }
+    rows = out;
+  }
+  let prev = 0;
+  // which side a line was played on: its own moves, or the line before for an empty one
+  const invAt = k => { for(let j = k; j >= 0; j--){ const [n, i] = mvSides(rows[j][0]);
+      if(n.length || i.length) return i.length > n.length; } return false; };
+  const parts = rows.map(([mv, lab, n], k) => {
+    if(lab == null) return { mv, com: '', stage: 'dr', bare: true };       // "insert"
+    const st = n - prev; prev = n;
+    const dl = drLabel(lab, f.drLabel || 'bare', f.fixName === true), fl = famLabel(lab, f, invAt(k));
+    const L = dl != null ? dl : fl != null ? fl : eoLabel(lab, f);
+    const cn = f.count === 'total' ? '' + n : f.count === 'step' ? '' + st
+             : f.count === 'both' ? st + '/' + n : '';
+    const c = cn ? ' ' + (f.paren ? '(' + cn + ')' : cn) : '';
+    return { mv, com: L + c, stage: stageOf(lab) };
+  });
+  const w = f.align ? Math.max(...parts.filter(p => !p.bare).map(p => p.mv.length)) : 0;
+  for(const p of parts) p.mvP = f.align ? p.mv.padEnd(w) : p.mv;
+  const mark = f.mark || '//';
+  const full = f.full ? q.lin.join(' ') + (f.fullCount ? ' (' + q.total + ')' : '') : null;
+  const scrL = f.scrLine && f.scr ? f.scr.trim() : null;    // the scramble above the recon, if asked
+  return { parts, mark, full, scrL };
+}
+// the same recon as plain text, for the clipboard
+function reconText(q, f = PREF_DEF){
+  const { parts, mark, full, scrL } = reconParts(q, f);
+  const out = parts.map(p => p.bare ? p.mv : (p.mvP.trim() ? p.mvP + ' ' : p.mvP) + mark + ' ' + p.com);
+  if(scrL) out.unshift(scrL, '');
+  if(full != null) out.push('', full);
+  return out.join('\n');
+}
+// Copying a selection from a card gives plain text: the colours and the stage dots stay
+// on the page.
+const plainCopy = e => {
+  const t = (window.getSelection && window.getSelection().toString()) || '';
+  if(!t) return;
+  e.clipboardData.setData('text/plain', t);
+  e.preventDefault();
+};
+// Copy to the clipboard.  Where the page sits in a frame that blocks the clipboard API (the
+// call fails, or never settles), the text is copied through a hidden text box instead, so the
+// clipboard never keeps what an earlier button put there.
+function copyText(txt){
+  const viaBox = () => {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta); ta.select(); try{ ta.setSelectionRange(0, txt.length); }catch(e){}
+    try{ document.execCommand('copy'); }catch(e){}
+    document.body.removeChild(ta);
+  };
+  // the hidden box first: it works inside the click itself, where frames allow it
+  viaBox();
+  try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(() => {}); }catch(e){}
+}
+// copied: which of this card's buttons was just used ('recon' or 'sol'), or null
+function SolCard({ q, onCopy, copied, pref }){
+  const { parts, mark, full, scrL } = reconParts(q, pref);
+  return (
+    <div className="sol" onCopy={plainCopy}>
+      <div className="sol-top">
+        <div className="rc">
+          {scrL && <><div className="rl scr-l"><span className="rmv">{scrL}</span></div><div className="rl blank">{' '}</div></>}
+          {parts.map((p, i) => (
+            <div key={i} className={'rl' + (i ? ' lk' : '')} style={{ '--c': STAGE_C[p.stage] }}>
+              {p.bare ? <span className="rmv">{p.mv}</span>
+                : <><span className="rmv">{p.mvP}</span>{' '}<span className="rmk">{mark}</span>{' '}
+                    <span className="rcm">{p.com}</span></>}
+            </div>))}
+          {full != null && <><div className="rl blank">{' '}</div>
+            <div className="rl whole"><span className="rmv">{full}</span></div></>}
+        </div>
+        <button type="button" className={'ghost cp' + (copied === 'recon' ? ' done' : '')}
+                onClick={() => onCopy('recon')}>{copied === 'recon' ? 'Copied' : 'Copy recon'}</button>
+      </div>
+      <div className="sol-lin">
+        <code>{full == null ? q.lin.join(' ') : ''}</code>
+        <button type="button" className={'ghost' + (copied === 'sol' ? ' done' : '')}
+                onClick={() => onCopy('sol')}>{copied === 'sol' ? 'Copied' : 'Copy solution'}</button>
+      </div>
+    </div>
+  );
+}
+
+export default function DRFinderPlus(){
+  const A = typeof window!=='undefined' ? window.__DRCORE : null;
+  const TRG    = A ? A.TRIGGER_LABEL : [];
+  const TRGDRM = A ? A.TRIGGER_DRM   : [];
+
+  const [scr,setScr]=useState('');
+  const [stab,setStab]=useState('DR');   // which family the settings panel edits
+  const [ltab,setLtab]=useState('DR');   // which family All results shows (own tabs, apart from the settings)
+  const [tab,setTab]=useState('opt');    // which list the output shows
+  const [busy,setBusy]=useState(''); const [err,setErr]=useState('');
+  useEffect(() => { try{ engineWarm(); }catch(e){}
+    // The page reads the DR rows itself, with finish tables that take about a second to
+    // build.  Built during a search they would freeze the progress bar, so they are built
+    // once, shortly after the page opens.
+    const t = setTimeout(() => { try{ if(A && A.warmFinish) A.warmFinish(); }catch(e){} }, 1200);
+    const t2 = setTimeout(() => { try{ if(A && A.warmQt) A.warmQt(); }catch(e){} }, 3500);
+    return () => { clearTimeout(t); clearTimeout(t2); }; }, []);
+
+  // stage limits for the DR breakdown
+  const [eoMax,setEoMax]=useState(4), [rzpMax,setRzpMax]=useState(5), [drMax,setDrMax]=useState(11);
+  const [waEo,setWaEo]=useState(2),   [waRzp,setWaRzp]=useState(3);
+  const [nissEO,setNissEO]=useState(true);
+  const [rzpBefore,setRzpBefore]=useState(true), [rzpDuring,setRzpDuring]=useState(false);
+  // default trigger set: every group up to and including 'R U2 F2 R'
+  const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
+    return TRG.map((_,k)=> i<0 ? true : k<=i); };
+  const [trg,setTrg]=useState(TRG_DEF);
+  const [openTrg,setOpenTrg]=useState(false);
+  const [copied,setCopied]=useState(false);
+  const [cpKey,setCpKey]=useState(null);   // which solution's Copy was just pressed
+  const [subOn,setSubOn]=useState(true);    // HTR subset limits on, or the DR limit alone
+  // DR-breaking finishes after a DR (the DR tab): off by default; which kinds
+  const BRK_DEF = { h1: true, ax: false, h2: false };
+  const [brkOn,setBrkOn]=useState(false), [brkT,setBrkT]=useState(BRK_DEF), [openBrk,setOpenBrk]=useState(false);
+  const brkE = brkOn && (brkT.h1 || brkT.ax || brkT.h2) ? brkT : null;
+  // DRs read from one RZP (the same first steps): only those up to that RZP's shortest + span
+  const [spanOn,setSpanOn]=useState(false), [span,setSpan]=useState(1), [openSpan,setOpenSpan]=useState(false);
+  const [openDrD,setOpenDrD]=useState(false);   // the DR stage's details: subset limits, DR-breaking, one RZP
+  const spanE = spanOn ? span : null;
+  // the same for DR-Xs (one RZP-Xs), pseudo DR and DR-0cXe (one RZP)
+  const FSPAN_DEF = { xs: { on: false, n: 1 }, ps: { on: false, n: 1 }, zc: { on: false, n: 1 } };
+  const [fspan,setFspan]=useState(FSPAN_DEF);
+  const spanOfF = f => f === 'dr' ? spanE : (fspan[f].on ? fspan[f].n : null);
+  const spanGet = f => f === 'dr' ? { on: spanOn, n: span } : fspan[f];
+  const spanSet = (f, v) => { if(f === 'dr'){ if(v.on !== undefined) setSpanOn(v.on); if(v.n !== undefined) setSpan(v.n); }
+                              else setFspan(o => ({ ...o, [f]: { ...o[f], ...v } })); };
+  const spanOpener = f => (
+    <Opener label="From one RZP" sw={{ on: spanGet(f).on, onChange: v => spanSet(f, { on: v }) }}
+            count={'shortest +' + spanGet(f).n} onClick={()=>setOpenSpan(f)}/>);
+  // quarter turns allowed in every finish after a DR, by corner subset: 'min' (the lower
+  // bound only), 'p2' (bound + 2) or 'any'
+  // 0c0 and 4a1 by bad edges, as their lower bound depends on them; with the bound shown
+  const QT_SUBS = ['0c0,0e','0c0,2-8e','0c3','0c4','2c3','2c4','2c5',
+                   '4a1,4e','4a1,0-2e','4a2','4a3','4a4','4b2','4b3','4b4','4b5'];
+  const QT_NAME = { '0c0,2-8e': '0c0,2e\u20138e', '4a1,0-2e': '4a1,0e/2e' };
+  const qtMin = n => n === '0c0,0e' ? 0 : n.startsWith('0c0') ? 2 : n === '4a1,4e' ? 1 : n.startsWith('4a1') ? 3 : +n[2];
+  const QT_DEF = () => Object.fromEntries(QT_SUBS.map(n => [n, 'min']));
+  // each family has its own qt limits; the dialog edits the one in qtFam
+  const QT_FAMS = ['dr', 'xs', 'ps', 'zc'];
+  const QT_ALL_DEF = () => Object.fromEntries(QT_FAMS.map(f => [f, QT_DEF()]));
+  const [qtSubF,setQtSubF]=useState(QT_ALL_DEF);
+  const [qtFam,setQtFam]=useState('dr');
+  const qtSub = qtSubF[qtFam];
+  const setQtSub = v => setQtSubF(o => ({ ...o, [qtFam]: typeof v === 'function' ? v(o[qtFam]) : v }));
+  const QT_OPT = [['min','min qt'],['p2','min qt +2'],['any','no limit']];
+  const qtValsOf = f => [...new Set(QT_SUBS.map(n => qtSubF[f][n]))];
+  const qtEOf = f => qtValsOf(f).some(v => v !== 'any') ? qtSubF[f] : null;
+  const qtCountOf = f => { const v = qtValsOf(f);
+    return v.length === 1 ? (QT_OPT.find(o=>o[0]===v[0])||[,''])[1] : 'mixed'; };
+  const qtVals = qtValsOf(qtFam);
+  const qtAll = qtVals.length === 1 ? qtVals[0] : null;
+  const qtE = qtEOf('dr'), qtXs = qtEOf('xs'), qtPs = qtEOf('ps'), qtZc = qtEOf('zc');
+  const qtCount = qtCountOf('dr');
+  // 0c0 and 4a1's other edge counts stay just under them
+  const QT_ROWS = [['0c0,0e'],['0c0,2-8e'],['4a1,4e'],['4a1,0-2e'],['4a2'],['4b2'],['0c3'],['4a3','4b3'],['2c3'],
+                   ['0c4'],['4a4','4b4'],['2c4'],['4b5'],['2c5']];
+  const [openPref,setOpenPref]=useState(false);
+  const [pref,setPrefRaw]=useState(() => {
+    try{ const v = JSON.parse(localStorage.getItem('drfp-settings') || 'null');
+         if(v && typeof v === 'object'){
+           // saved before these settings changed: the RZP line choice moves to two switches,
+           // and the finish split / "slice fix" take their new defaults
+           if(!v.ver || v.ver < PREF_VER){
+             if(v.rzpLine){ v.rzpOwn = v.rzpLine === 'line'; v.rzpComma = v.rzpLine === 'comma'; }
+             if(!v.ver || v.ver < 2){ delete v.htrLine; delete v.fixName; }
+             delete v.rzpLine; delete v.label; delete v.famLabel;
+             delete v.seoName; delete v.eoAx; delete v.eoAxF;
+             v.ver = PREF_VER;
+           }
+           return { ...PREF_DEF, ...v }; } }catch(e){}
+    return { ...PREF_DEF };
+  });
+  const setPref = patch => setPrefRaw(o => { const n = { ...o, ...patch };
+    try{ localStorage.setItem('drfp-settings', JSON.stringify(n)); }catch(e){} return n; });
+  // the EO-free table comes from the engine; declare it before anything reads it
+  const EF = A ? A.EOFREE : [];
+  const [useRZP,setUseRZP]=useState(true);
+  // How the RZP and the DR limits count, each on its own: 'total' = moves of the whole
+  // solution so far (as before), 'step' = moves inside that step only, from 0.  Switching
+  // converts the current limit, so EO 4 / RZP 5 becomes EO 4 / RZP +1.  The wrong-axis
+  // and EO-free RZPs follow the RZP switch.
+  const [stepR,setStepR]=useState(true), [stepD,setStepD]=useState(false);
+  // pseudo DR route: the EO it passes through, normal EO or EO-0s8d, each with its own
+  // move limit and NISS-during-step switch
+  // the normal EO is the EDH one (its limit, NISS and F B option); EO-0s8d has its own
+  const [psEo0,setPsEo0]=useState(1), [psNiss0,setPsNiss0]=useState(false);
+  // DR-0cXe routes: EO -> DR-0cXe (the EO settings are the EDH ones) and Shiftable EO -> DR-0cXe
+  const [zcOnR,setZcOnR]=useState(true), [openZc,setOpenZc]=useState(true);
+  const [zcEoOn,setZcEoOn]=useState(true), [zcShOn,setZcShOn]=useState(true);
+  const [zcSh,setZcSh]=useState(2), [zcShNiss,setZcShNiss]=useState(false);
+  // DR-0cXe: two ways in (EO, Shiftable EO), each with its own RZP
+  const zcRE = useRzp(RZP_DEF, TRG_DEF), zcRS = useRzp(RZP_DEF, TRG_DEF);
+  const [zcOpenE,setZcOpenE]=useState(true), [zcOpenS,setZcOpenS]=useState(true);
+  // the DR step after a DR-0cXe: at most n moves, or the shortest + n
+  const [zcDrMode,setZcDrMode]=useState('plus'), [zcDrLen,setZcDrLen]=useState(6);
+  const [zcDrPlus,setZcDrPlus]=useState(2), [zcDrSep,setZcDrSep]=useState(true);
+  const zcFx = { mode: zcDrMode, len: zcDrLen, plus: zcDrPlus, sep: zcDrSep };
+  const [openPs,setOpenPs]=useState(true);
+  // pseudo DR: two ways in (EO, EO-0s8d), each with its own switch and RZP
+  const psRN = useRzp(RZP_DEF, TRG_DEF), psRZ = useRzp(RZP_DEF, TRG_DEF);
+  const [psLaneN,setPsLaneN]=useState(true), [psLaneZ,setPsLaneZ]=useState(true);
+  const [psOpenN,setPsOpenN]=useState(true), [psOpenZ,setPsOpenZ]=useState(true);
+  // DR-Xs read as Slice EO -> RZP-Xs -> DR-Xs
+  const [xsOnR,setXsOnR]=useState(true), [openXs,setOpenXs]=useState(true), [openXsT,setOpenXsT]=useState(false);
+  // DR-Xs read as CO first (CO -> insert -> DR-Xs): the second way in, under Slice EO
+  const [xsCoOn,setXsCoOn]=useState(true), [xsCoMax,setXsCoMax]=useState(4), [xsCoNiss,setXsCoNiss]=useState(true);
+  const [xsOpenS,setXsOpenS]=useState(true), [xsOpenC,setXsOpenC]=useState(true);
+  // how far the slice fix may go: 'len' (at most n moves) or 'plus' (the shortest + n,
+  // each side its own shortest when xsFixSep)
+  const [xsFixMode,setXsFixMode]=useState('plus'), [xsFixLen,setXsFixLen]=useState(7);
+  const [xsFixPlus,setXsFixPlus]=useState(2), [xsFixSep,setXsFixSep]=useState(true);
+  const xsFx = { mode: xsFixMode, len: xsFixLen, plus: xsFixPlus, sep: xsFixSep };
+  const [xsSeo,setXsSeo]=useState(1), [xsRzpStep,setXsRzpStep]=useState(true);
+  const [xsRzp,setXsRzp]=useState(2), [xsRzpS,setXsRzpS]=useState(1);
+  const [xsTrg,setXsTrg]=useState(null), [xsFeTrg,setXsFeTrg]=useState(null);
+  // NISS in the slice EO and inside the RZP-Xs step; the DR-Xs limits counted on the whole
+  // solution or after the RZP-Xs (per family)
+  const [xsSeoNiss,setXsSeoNiss]=useState(true), [xsRzpNiss,setXsRzpNiss]=useState(false);
+  const [xsDrStep,setXsDrStep]=useState(false), [xsDrS,setXsDrS]=useState({ fe1s:6, fe2s:3, fe3s:3 });
+  const [rzpS,setRzpS]=useState(1), [drS,setDrS]=useState(6);
+  const [waRzpS,setWaRzpS]=useState(1), [efRzpS,setEfRzpS]=useState(1);
+  // wrong-axis and EO-free count their RZP on their own switches
+  const [stepW,setStepW]=useState(true), [stepF,setStepF]=useState(true);
+  const [waTrg,setWaTrg]=useState([true, true, true]);
+  const WAG = A ? A.WA_GROUPS : [];
+  const [openWaT,setOpenWaT]=useState(false);
+  const [eoFree,setEoFree]=useState(true);
+  const [edh,setEdh]=useState(true), [wrongAxis,setWrongAxis]=useState(true);
+  const [openC,setOpenC]=useState(false), [openEF,setOpenEF]=useState(false), [openDRr,setOpenDRr]=useState(true);
+  // per-HTR-subset move limits; keys are a subset name or a name with an edge count
+  const [subLim,setSubLim]=useState(()=>A ? {...A.SUB_DEF} : {});
+  const SUBS = A ? A.SUBSETS : [], SUB_E = A ? A.SUB_EDGES : [];
+  // rows of the subset tables: by lower-bound qt, within one qt 0c, 4a, 4b, 2c; 4a3/4b3 and
+  // 4a4/4b4 swap under NISS, so they share a row (a value set there goes to both)
+  const SUB_ROWS = [['0c0'],['4a1'],['4a2'],['4b2'],['0c3'],['4a3','4b3'],['2c3'],
+                    ['0c4'],['4a4','4b4'],['2c4'],['4b5'],['2c5']].filter(ks => ks.every(k => SUBS.includes(k)));
+  const [dview,setDview]=useState(null);             // DR details: null, 'sub' or 'qt'
+  const subCount = !subOn ? 'off' : SUBS.length ? (() => { const vs = SUBS.map(n=>A.subCeil(subLim,n));
+                                                  return Math.min(...vs)+'–'+Math.max(...vs); })() : '—';
+  const [openSub,setOpenSub]=useState(false);
+  const [efEom,setEfEomRaw]=useState(1), [efRzp,setEfRzpRaw]=useState(2);
+  // the EO-free triggers run by expected length; on by default down to the R F row
+  const EF_DEF = () => { const i = EF.findIndex(r => r.t.includes('R F'));
+    return EF.map((_, k) => i < 0 ? true : k <= i); };
+  const [efTrg,setEfTrg]=useState(EF_DEF);
+  const setEfEom = v => { setEfEomRaw(v); if(!stepF && efRzp < v) setEfRzpRaw(v); };
+  const setEfRzp = v => { setEfRzpRaw(v); if(efEom > v) setEfEomRaw(v); };
+  const [pct,setPct]=useState(0);
+  const [openA,setOpenA]=useState(true), [openB,setOpenB]=useState(false);
+  const [openEO,setOpenEO]=useState(false);   // false, or whose EO details: 'dr', 'ps', 'zc'
+  // pseudo DR's and DR-0cXe's normal EO have their own settings (EDH's are the DR tab's)
+  const [pairEO,setPairEO]=useState(true), [pairEOMax,setPairEOMax]=useState(5);
+  // the EO (max moves, NISS EO, F B EO) is one setting for every DR family: pseudo DR and
+  // DR-0cXe use the DR tab's, and changing it on any tab changes it on all of them
+  const eoS = { max: eoMax, setMax: v => setEO(v), niss: nissEO, setNiss: setNissEO,
+                pair: pairEO, setPair: setPairEO, pairMax: pairEOMax, setPairMax: setPairEOMax };
+  const psE = eoS, zcE = eoS;
+
+  // the other families
+  const [on,setOn]=useState({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
+                             '0c2e':true, '0c4e':true, '0c8e':false});
+  // no switch of its own: pseudo DR is searched while one of its ways in is on, and the
+  // DR-0cXe routes are read while one of theirs is (with both off, its plain states show)
+  useEffect(() => { const v = psLaneN || psLaneZ; setOn(o => o.pseudo === v ? o : { ...o, pseudo: v }); }, [psLaneN, psLaneZ]);
+  useEffect(() => { setZcOnR(zcEoOn || zcShOn); }, [zcEoOn, zcShOn]);
+  const [lim,setLim]=useState({fe1s:8, fe2s:5, fe3s:5, pseudo:10,
+                               '0c2e':6, '0c4e':6, '0c8e':5});
+
+  const [res,setRes]=useState(null), [raw,setRaw]=useState(null);
+  // the scramble the stored results belong to, so a new one can clear them
+  const [resScr,setResScr]=useState('');
+  const prefR = { ...pref, scr: resScr };   // the recon settings, with the scramble of the results
+  const [openOpt,setOpenOpt]=useState({}), [openPlus,setOpenPlus]=useState({});
+  const [sort,setSort]=useState('len'), [side,setSide]=useState('all'), [axf,setAxf]=useState('all');
+  const [colf,setColf]=useState('all'), [facef,setFacef]=useState('all');   // DR-Xs / pseudo DR: colour and face
+  useEffect(() => { try{
+    const bg = pref.theme === 'light' ? '#f4f5f7' : '#15171c';
+    document.documentElement.style.background = bg; document.body.style.background = bg;
+  }catch(e){} }, [pref.theme]);
+  const [lenfOf,setLenfOf]=useState({});        // All results: one move count only, per family
+  const [show,setShow]=useState({});
+
+  const subLimE = subOn ? subLim : null;
+  const resetAll = () => {
+    setBrkOn(false); setBrkT(BRK_DEF); setSpanOn(false); setSpan(1); setFspan(FSPAN_DEF);
+    setXsSeoNiss(true); setXsRzpNiss(false); setXsDrStep(false); setXsDrS({ fe1s:6, fe2s:3, fe3s:3 });
+    setXsOnR(true); setXsSeo(1); setXsRzpStep(true); setXsRzp(2); setXsRzpS(1); setXsTrg(null); setXsFeTrg(null);
+    setXsFixMode('plus'); setXsFixLen(7); setXsFixPlus(2); setXsFixSep(true);
+    setSubOn(true); if(A) setSubLim({...A.SUB_DEF}); setQtSubF(QT_ALL_DEF());
+    setEoMax(4); setRzpMax(5); setDrMax(11); setWaEo(2); setWaRzp(3);
+    setStepR(true); setStepD(false); setRzpS(1); setDrS(6); setWaRzpS(1); setEfRzpS(1);
+    setStepW(true); setStepF(true); setWaTrg([true, true, true]);
+    setPsEo0(1); setPsNiss0(false);
+    setZcOnR(true); setZcEoOn(true); setZcShOn(true); setZcSh(2); setZcShNiss(false);
+    zcRE.reset(); zcRS.reset(); setZcOpenE(true); setZcOpenS(true);
+    setZcDrMode('plus'); setZcDrLen(6); setZcDrPlus(2); setZcDrSep(true);
+    psRN.reset(); psRZ.reset(); setPsLaneN(true); setPsLaneZ(true); setPsOpenN(true); setPsOpenZ(true);
+    setNissEO(true); setRzpBefore(true); setRzpDuring(false);
+    setPairEO(true); setPairEOMax(5); setTrg(TRG_DEF()); setUseRZP(true); setEoFree(true); setEdh(true); setWrongAxis(true); setEfEomRaw(1); setEfRzpRaw(2); setEfTrg(EF_DEF());
+    setOn({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
+           '0c2e':true, '0c4e':true, '0c8e':false});
+    setLim({fe1s:8, fe2s:5, fe3s:5, pseudo:10, '0c2e':6, '0c4e':6, '0c8e':5});
+  };
+  // ---- the search settings (the left panel), kept in the browser and in named presets ----
+  const SV = {
+    eoMax:[eoMax,setEoMax], rzpMax:[rzpMax,setRzpMax], drMax:[drMax,setDrMax], waEo:[waEo,setWaEo], waRzp:[waRzp,setWaRzp],
+    nissEO:[nissEO,setNissEO], rzpBefore:[rzpBefore,setRzpBefore], rzpDuring:[rzpDuring,setRzpDuring], trg:[trg,setTrg],
+    subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
+    fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
+    psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
+    zcShOn:[zcShOn,setZcShOn], zcSh:[zcSh,setZcSh], zcShNiss:[zcShNiss,setZcShNiss], zcDrMode:[zcDrMode,setZcDrMode],
+    zcDrLen:[zcDrLen,setZcDrLen], zcDrPlus:[zcDrPlus,setZcDrPlus], zcDrSep:[zcDrSep,setZcDrSep],
+    psLaneN:[psLaneN,setPsLaneN], psLaneZ:[psLaneZ,setPsLaneZ], xsOnR:[xsOnR,setXsOnR], xsCoOn:[xsCoOn,setXsCoOn],
+    xsCoMax:[xsCoMax,setXsCoMax], xsCoNiss:[xsCoNiss,setXsCoNiss], xsFixMode:[xsFixMode,setXsFixMode],
+    xsFixLen:[xsFixLen,setXsFixLen], xsFixPlus:[xsFixPlus,setXsFixPlus], xsFixSep:[xsFixSep,setXsFixSep], xsSeo:[xsSeo,setXsSeo],
+    xsRzpStep:[xsRzpStep,setXsRzpStep], xsRzp:[xsRzp,setXsRzp], xsRzpS:[xsRzpS,setXsRzpS], xsTrg:[xsTrg,setXsTrg],
+    xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss],
+    xsDrStep:[xsDrStep,setXsDrStep], xsDrS:[xsDrS,setXsDrS], rzpS:[rzpS,setRzpS], waRzpS:[waRzpS,setWaRzpS],
+    efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
+    eoFree:[eoFree,setEoFree], edh:[edh,setEdh], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
+    efEom:[efEom,setEfEomRaw], efRzp:[efRzp,setEfRzpRaw], efTrg:[efTrg,setEfTrg], pairEO:[pairEO,setPairEO],
+    pairEOMax:[pairEOMax,setPairEOMax], on:[on,setOn], lim:[lim,setLim] };
+  const SH = { zcRE, zcRS, psRN, psRZ };
+  const snapNow = () => { const o = {};
+    for(const [k, [v]] of Object.entries(SV)) o[k] = v;
+    for(const [k, h] of Object.entries(SH)) o['h_' + k] = h.snap();
+    return o; };
+  const loadSnap = v => { if(!v || typeof v !== 'object') return;
+    for(const [k, [, set]] of Object.entries(SV)) if(k in v && v[k] !== undefined) set(v[k]);
+    for(const [k, h] of Object.entries(SH)) if(v['h_' + k]) h.load(v['h_' + k]); };
+  const snapJ = JSON.stringify(snapNow());
+  const loadedRef = useRef(false);
+  useEffect(() => {                                     // once: the settings of the last visit
+    try{ loadSnap(JSON.parse(localStorage.getItem('drfp-search') || 'null')); }catch(e){}
+    loadedRef.current = true; }, []);
+  useEffect(() => { if(!loadedRef.current) return;
+    try{ localStorage.setItem('drfp-search', snapJ); }catch(e){} }, [snapJ]);
+  const [presets,setPresets]=useState(() => { try{ return JSON.parse(localStorage.getItem('drfp-presets') || '{}') || {}; }catch(e){ return {}; } });
+  const savePresets = p => { setPresets(p); try{ localStorage.setItem('drfp-presets', JSON.stringify(p)); }catch(e){} };
+  const [openPre,setOpenPre]=useState(false), [preName,setPreName]=useState('');
+  const cl = (v, m) => Math.max(0, Math.min(m, v));
+  // where the RZP ends at the latest, counted on the whole solution
+  const rzpEnd = useRZP ? (stepR ? eoMax + rzpS : rzpMax) : eoMax;
+  const toStepR = on => {
+    if(on === stepR) return;
+    if(on) setRzpS(cl(rzpMax - eoMax, 5)); else setRzpMax(Math.min(7, eoMax + rzpS));
+    setStepR(on);
+  };
+  const toStepW = on => { if(on === stepW) return;
+    if(on) setWaRzpS(cl(waRzp - waEo, 4)); else setWaRzp(Math.min(5, waEo + waRzpS));
+    setStepW(on); };
+  const toStepF = on => { if(on === stepF) return;
+    if(on) setEfRzpS(cl(efRzp - efEom, 3)); else setEfRzpRaw(Math.min(4, efEom + efRzpS));
+    setStepF(on); };
+  const toStepD = on => {
+    if(on === stepD) return;
+    if(on) setDrS(cl(drMax - rzpEnd, 10));
+    else setDrMax(Math.min(14, rzpEnd + drS));
+    setStepD(on);
+  };
+  const setEO  = v => { setEoMax(v);
+                        if(!stepR && rzpMax < v) setRzpMax(v);
+                        if(!stepD && drMax < v) setDrMax(v); };
+  const setRZP = v => { setRzpMax(v); if(eoMax > v) setEoMax(v); if(!stepD && drMax < v) setDrMax(v); };
+  const setDR  = v => { setDrMax(v);
+                        if(!stepR && rzpMax > v){ setRzpMax(v); if(eoMax > v) setEoMax(v); }
+                        else if(eoMax > v) setEoMax(v); };
+  const setWaEOv  = v => { setWaEo(v);  if(!stepW && waRzp < v) setWaRzp(v); };
+  const setWaRZPv = v => { setWaRzp(v); if(waEo > v) setWaEo(v); };
+
+  // The deepest DR the enabled routes can use.  With the DR counted per step it is where
+  // the RZP can end at the latest plus the DR step, over the routes that are on (capped
+  // at 14, the deepest exhaustive search offered).
+  const drDepth = !stepD ? drMax : Math.min(14, Math.max(
+    edh ? rzpEnd + drS : 0,
+    wrongAxis ? (stepW ? waEo + waRzpS : waRzp) + drS : 0,
+    eoFree ? (stepF ? efEom + efRzpS : efRzp) + drS : 0, 1));
+  const xsTrgE = xsTrg || TRG_DEF(), xsFeE = xsFeTrg || (A ? A.XS_FE_TRIGGERS.map(() => true) : []);
+  const xsDrPer = xsDrStep && xsOnR;
+  const xsSet = { on: xsOnR, seo: xsSeo, rzpStep: xsRzpStep, rzp: xsRzp, rzpS: xsRzpS, trg: xsTrgE, feTrg: xsFeE,
+                  seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
+                  co: { on: xsCoOn, max: xsCoMax, niss: xsCoNiss } };
+  const xsAnyR = xsOnR || xsCoOn;
+  const coOf = x => coRead(x.nm, x.im, xsSet.co);
+  // the latest the RZP-Xs can end, and the DR-Xs limits as searched (per step: that plus
+  // the step, up to the family's cap)
+  const xsRzEnd = xsRzpStep ? xsSeo + xsRzpS : xsRzp;
+  const limE = xsDrPer ? { ...lim, ...Object.fromEntries(['fe1s','fe2s','fe3s']
+                   .map(g => [g, Math.min(CAP[g], xsRzEnd + xsDrS[g])])) } : lim;
+  const toXsDrStep = v => { if(v === xsDrStep) return;
+    if(v) setXsDrS(Object.fromEntries(['fe1s','fe2s','fe3s'].map(g => [g, Math.max(0, Math.min(9, lim[g] - xsRzEnd))])));
+    else setLim(o => ({ ...o, ...Object.fromEntries(['fe1s','fe2s','fe3s'].map(g => [g, Math.min(CAP[g], xsRzEnd + xsDrS[g])])) }));
+    setXsDrStep(v); };
+  const xsKey = JSON.stringify(xsSet);
+  // per-step and whole-solution RZP-Xs limits follow each other like the DR tab's
+  const toXsStep = on => { if(on === xsRzpStep) return;
+    if(on) setXsRzpS(Math.max(0, Math.min(5, xsRzp - xsSeo))); else setXsRzp(Math.min(7, xsSeo + xsRzpS));
+    setXsRzpStep(on); };
+  const zcSet = { eoN: zcE.max, nissN: zcE.niss, pair: zcE.pair ? Math.min(5, zcE.pairMax) : 0,
+                  eoOn: zcEoOn, shOn: zcShOn, shN: zcSh, shNiss: zcShNiss,
+                  ...zcRE.plain(),
+                  lanes: { eo: zcRE.plain(), sh: zcRS.plain() }, span: spanOfF('zc') };
+  const zcKey = JSON.stringify(zcSet);
+  const psSet = { eoN: psE.max, eo0: psEo0, nissN: psE.niss, niss0: psNiss0, pairEO: psE.pair, pairEOMax: psE.pairMax,
+                  ...psRN.plain(), trg: psRN.plain().trg, qt: qtPs,
+                  lanes: { n: { on: psLaneN, ...psRN.plain() }, z: { on: psLaneZ, ...psRZ.plain() } }, span: spanOfF('ps') };
+  // Search runs everything that is switched on, whichever settings tab is open: the DR
+  // routes (one DR search covers EDH, wrong-axis and EO-free), DR-Xs, pseudo DR and
+  // DR-0cXe.  Each result is shown as soon as it is in.
+  // What the DR search covered: the depth, the HTR subset limits, NISS, and the stages
+  // the deeper pass (subset limits past the depth) starts from.  A later setting that
+  // needs more than this asks for a new search.
+  const drNiss = nissEO || rzpBefore || rzpDuring;
+  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: -1 };
+  const drCover = { d: drDepth, sub: subLimE, niss: drNiss, lims: drLims };
+  const drStale = (() => {
+    const c = raw && raw.cover; if(!c) return false;
+    const ceil = L => L ? Math.max(...Object.values(L)) : 0;
+    if(drDepth > c.d || (drNiss && !c.niss)) return true;
+    // the deeper pass ran up to the old subset limits
+    const deepNow = subLimE ? Math.max(drDepth, ceil(subLimE)) : drDepth;
+    if(subLimE) for(const [n, v] of Object.entries(subLimE)) if(v > c.d && v > ((c.sub || {})[n] ?? c.d)) return true;
+    if(deepNow > c.d && (drLims.eo > c.lims.eo || drLims.waEo > c.lims.waEo)) return true;
+    return false;
+  })();
+  // a family searched less deep than its limit now asks for
+  const deeper = g => !!res && on[g] && res['__d_' + g] != null && limE[g] > res['__d_' + g];
+  const stopRef = useRef(false);
+  // the time left, from the time so far and the share done (the bar's weights are rough,
+  // so this is an estimate); shown once there is enough to go on
+  const t0Ref = useRef(0), etaRef = useRef(null);
+  const etaText = () => {
+    const E = etaRef.current, el = (Date.now() - t0Ref.current) / 1000;
+    if(!E || !t0Ref.current || el < 1.5) return '';
+    // the job running now: its expected time less what it has used (or, once it is
+    // past that, what its share done says), then the jobs still to come
+    const j = E.jobs[E.i], est = E.estOf(j), used = (Date.now() - E.t) / 1000;
+    // a job running past its usual time: go by its share done, and if it reports none,
+    // say so rather than guess
+    let cur = est - used;
+    if(E.f > 0.05) cur = Math.max(cur, used * (1 - E.f) / E.f);
+    if(cur <= 0) return ' \u00b7 taking longer than usual';
+    let rest = 0; for(let k = E.i + 1; k < E.jobs.length; k++) rest += E.estOf(E.jobs[k]);
+    const left = Math.max(1, Math.round(cur + rest));
+    return ' \u00b7 about ' + (left < 60 ? left + ' s' : Math.floor(left / 60) + ' min ' + (left % 60) + ' s') + ' left';
+  };
+  const stop = () => { stopRef.current = true; stopEngine(); };
+  // only: { dr, xs, ps, zc } - search again just those parts, for the scramble of the
+  // results now shown, keeping the rest (the settings changed after the search)
+  const go = async (only = null) => {
+    setErr(''); setOpenOpt({}); setOpenPlus({}); setShow({});
+    if(!A){ setErr('engine not loaded'); return; }
+    const part = !!only;
+    const scr0 = part ? resScr : scr;
+    if(!scr0.trim()){ setErr('Enter a scramble.'); return; }
+    const useNiss = drNiss;
+    if(part){ if(only.dr) setRaw(null); }
+    else { setRes(null); setRaw(null); setResScr(scr); }
+    const out = part ? { ...(res || {}) } : {};
+    // Work already done is carried over to the rows a new search finds again (the same moves
+    // on the same axis): the readings and finishes of the DR rows (kept per qt setting), and
+    // the DR-Xs / DR-0cXe finishes while their finishing settings are unchanged.
+    const rk = x => x.axis + '|' + x.nm.join(' ') + '|' + x.im.join(' ');
+    const carry = (oldL, newL, keys) => {
+      if(!oldL) return;
+      const m = new Map(); for(const x of oldL) m.set(rk(x), x);
+      for(const x of newL){ const o = m.get(rk(x)); if(!o) continue;
+        for(const k of keys) if(o[k] !== undefined) x[k] = o[k]; }
+    };
+    const xsKeep = part && res && res.__xsQt === JSON.stringify([qtXs, xsFx]);
+    const zcKeep = part && res && res.__zcK === JSON.stringify([zcSet, zcFx, qtZc]);
+    const oldRaw = part ? raw : null;
+    const XS = ['fe1s','fe2s','fe3s'].filter(g => on[g] && (!part || out[g]));
+    const ZC = ['0c2e','0c4e','0c8e'].filter(g => on[g] && (!part || out[g]));
+    const doDR = (edh || wrongAxis || eoFree) && (!part || only.dr);
+    // the jobs in order, each with a rough weight (its share of the time) for the bar
+    const jobs = [];
+    if(doDR) for(const ax of [0, 1, 2]) jobs.push({ k:'DR', ax, w:3 });
+    for(const g of XS) if(!part || deeper(g)) jobs.push({ k:'fam', g, w:.5 });
+    if(XS.length && (!part || only.xs)) jobs.push({ k:'feFin', w:4 });
+    if(on.pseudo && (!part || only.ps)) jobs.push({ k:'fam', g:'pseudo', w:3 });
+    for(const g of ZC) if(!part || deeper(g)) jobs.push({ k:'fam', g, w:.5 });
+    if(ZC.length && zcOnR && (!part || only.zc)) jobs.push({ k:'zcFin', w:2 });
+    if(!jobs.length){ setErr('Nothing is switched on.'); return; }
+    const W = jobs.reduce((t, j) => t + j.w, 0);
+    t0Ref.current = Date.now();
+    let doneW = 0;
+    const fail = e => { if(String(e && e.message) !== STOPPED) setErr(String(e.message||e));
+                        setBusy(''); setPct(0); };
+    const parts = [];
+    stopRef.current = false;
+    // the time left: each job's time from the last searches (kept in the browser), or
+    // from the bar's rough weights before there is one
+    const jk = j => j.k + (j.g || '') + (j.ax != null ? j.ax : '');
+    let jobT = {}; try{ jobT = JSON.parse(localStorage.getItem('drfp-jobt') || '{}') || {}; }catch(e){}
+    const estOf = j => jobT[jk(j)] != null ? jobT[jk(j)] : j.w * 2;
+    etaRef.current = { jobs, i: 0, f: 0, t: Date.now(), estOf };
+    for(const [ji, j] of jobs.entries()){
+      if(stopRef.current){ setBusy(''); setPct(0); return; }
+      const tj = Date.now();
+      etaRef.current = { ...etaRef.current, i: ji, f: 0, t: tj };
+      const inJob = f => { etaRef.current.f = f; setPct(Math.min(100, (doneW + j.w * f) * 100 / W)); };
+      inJob(0);
+      try{
+        if(j.k === 'DR'){
+          setBusy('searching DR — ' + AX[j.ax] + ' axis');
+          await new Promise(r => setTimeout(r, 20));
+          parts.push(...await callEngine('DR', { scr: scr0, opt:{ goals:['DR'], max:{DR:drDepth},
+                                  niss:useNiss, axes:[j.ax], subLim:subLimE,
+                                  lims:drLims } }, null, inJob));
+          parts.sort((x, y) => x.len - y.len);
+          if(oldRaw) carry(oldRaw.list, parts, ['__tw', '__twK']);
+          // the raw DR list is kept; the breakdown is recomputed from it whenever a stage
+          // setting changes, so tweaking limits never costs another search
+          setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
+        } else if(j.k === 'fam'){
+          setBusy('searching ' + LABEL[j.g]);
+          await new Promise(r => setTimeout(r, 20));
+          out[j.g] = await callEngine('family', { scr: scr0, g:j.g, label:LABEL[j.g],
+                                     opt:{ goals:[j.g], max:{[j.g]:limE[j.g]}, niss:true },
+                                     ps:psSet, feMax: 0 },
+                                   l => { setBusy(l); }, inJob);
+          out['__d_' + j.g] = limE[j.g];                    // how deep this family was searched
+          if(part && res && res[j.g]){
+            if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp']);
+            if(ZC.includes(j.g) && zcKeep) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp']);
+          }
+          setRes({...out});
+        } else if(j.k === 'zcFin'){
+          setBusy('finishing DR-0cXe');
+          const fin = await callEngine('zcFin', { scr: scr0, max: pref.zcMax || 120, set: zcSet, fx: zcFx, qt: qtZc,
+                                     lim: Object.fromEntries(ZC.map(g => [g, lim[g]])),
+                                     // a finish kept from the last time would be reused as it is
+                                     lists: Object.fromEntries(ZC.map(g => [g, zcKeep ? out[g].list
+                                       : out[g].list.map(({ __zf, __zp, ...x }) => x)])) },
+                                   l => { setBusy(l); }, inJob);
+          for(const g of ZC) out[g] = { ...out[g], list: fin[g] };
+          out.__zcK = JSON.stringify([zcSet, zcFx, qtZc]);
+          setRes({...out});
+        } else {
+          // slice fix and finish for the shortest FE_FIN_MAX rows of each DR-Xs family
+          setBusy('finishing DR-Xs');
+          const fin = await callEngine('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx,
+                                     lists: Object.fromEntries(XS.map(g => [g, xsKeep ? out[g].list
+                                       : out[g].list.map(({ __ff, __fp, ...x }) => x)])) },
+                                   l => { setBusy(l); }, inJob);
+          for(const g of XS) out[g] = { ...out[g], list: fin[g] };
+          out.__xsQt = JSON.stringify([qtXs, xsFx]);
+          out.__xsCo = JSON.stringify({ ...xsSet.co, all: !xsSet.on && !xsSet.co.on });
+          setRes({...out});
+        }
+      }catch(e){ fail(e); return; }
+      doneW += j.w;
+      { const sec = (Date.now() - tj) / 1000, k = jk(j);
+        jobT[k] = jobT[k] != null ? 0.5 * jobT[k] + 0.5 * sec : sec;
+        try{ localStorage.setItem('drfp-jobt', JSON.stringify(jobT)); }catch(e){} }
+    }
+    setPct(100);
+    setBusy(''); setPct(0);
+  };
+
+  // ---- list rendering, shared by the four family tabs ----
+  const SIDE_LABEL = { n:'normal', i:'inverse', niss:'NISS' };
+  const FE_FIN_MAX = pref.feMax;
+  // the Slice EO -> RZP-Xs reading of every DR-Xs row, for the current settings
+  const xsReads = useMemo(() => {
+    const m = new Map();
+    if(!A || !res || !xsOnR) return m;      // Slice EO readings only (CO is read per row)
+    for(const g of ['fe1s', 'fe2s', 'fe3s']){
+      if(!res[g]) continue;
+      for(const x of res[g].list){ let r = null;
+        try{ r = A.xsRead({ ...x, goal: g }, resScr, xsSet); }catch(e){}
+        m.set(x, r); }
+    }
+    return m;
+  }, [res, A, resScr, xsKey]);
+  const isXsG = g => g === 'fe1s' || g === 'fe2s' || g === 'fe3s';
+  // a DR-Xs or pseudo DR row's colour and face, as the solver sees them (traded on the
+  // inverse: a row played on the inverse, or mostly so); null for the other families
+  const cfOf = x => {
+    if(!isXsG(x.goal) && x.goal !== 'pseudo') return null;
+    let c = x.goal === 'pseudo' ? x.axis : (x.coColor != null ? x.coColor : x.axis);
+    let fa = x.goal === 'pseudo' ? x.layer : x.coFace;
+    if(fa == null) return null;
+    if(x.side === 'i' || (x.side === 'niss' && x.im.length > x.nm.length)) [c, fa] = [fa, c];
+    return [c, fa];
+  };
+  // plain: every row within the limits (the All results list), not only the readable ones
+  const listOf = (goals, plain, anyLen) => {
+    const lenf = lenfOf[goals.join()] ?? 'all';
+    if(!res && !raw) return [];
+    let all = [];
+    for(const g of goals){
+      if(g !== 'DR' && !on[g]) continue;                 // family switched off
+      const src2 = g === 'DR' ? (raw && { list: raw.list }) : (res && res[g]);
+      if(!src2) continue;
+      // a stored search may be deeper than the slider now reads, so filter on display.
+      // For DR the bound is the row's own HTR subset limit, which may run past the slider.
+      const cap = g === 'DR' ? null : limE[g];
+      all = all.concat(src2.list
+        .filter(x => cap != null ? x.len <= cap
+                                 : x.len <= (A && subOn ? A.subLimit(subLim, x.subset, x.htrE) : drDepth))
+        // DR-Xs: only the rows that read as Slice EO -> RZP-Xs -> DR-Xs (when that is on)
+        .filter(x => plain || !isXsG(g) || !xsAnyR || (xsOnR && xsReads.get(x)) || coOf(x))
+        .map(x=>{ const xr = !plain && isXsG(g) && xsOnR ? xsReads.get(x) : null;
+                  return {...x, goal:g, __xr: xr, __co: !plain && isXsG(g) && !xr ? coOf(x) : null}; }));
+    }
+    if(side !== 'all') all = all.filter(x=>x.side===side);
+    const cfF = goals.some(g => isXsG(g) || g === 'pseudo');
+    if(!cfF && axf !== 'all')  all = all.filter(x=>AX[x.coFace!=null?x.coFace:x.axis]===axf);
+    if(cfF && colf !== 'all')  all = all.filter(x=>{ const cf = cfOf(x); return cf && AX[cf[0]] === colf; });
+    if(cfF && facef !== 'all') all = all.filter(x=>{ const cf = cfOf(x); return cf && AX[cf[1]] === facef; });
+    if(plain && !anyLen && lenf !== 'all') all = all.filter(x=>x.len===lenf);
+    const key = { len:x=>x.len, axis:x=>x.coFace!=null?x.coFace:x.axis,
+                  side:x=>({n:0,i:1,niss:2})[x.side] }[sort];
+    return all.sort((a,b)=>key(a)-key(b) || a.len-b.len);
+  };
+  const Controls = ({ lens, fam }) => {
+    const lenf = lenfOf[fam] ?? 'all', setLenf = v => setLenfOf(o => ({ ...o, [fam]: v }));
+    return (
+    <div className="ctrl">
+      <span>moves <Seg small inline value={lenf} onChange={setLenf}
+                       options={[['all','all'], ...[...new Set(lens.concat(lenf === 'all' ? [] : [lenf]))]
+                                   .sort((a,b)=>a-b).map(n=>[n, String(n)])]}/></span>
+      <span>sort <Seg small inline value={sort} onChange={setSort}
+                      options={[['len','moves'],['axis','axis'],['side','side']]}/></span>
+      {/fe|pseudo/.test(fam)
+        ? <><span>color <Seg small inline value={colf} onChange={setColf}
+                            options={[['all','all'],['UD','UD'],['RL','RL'],['FB','FB']]}/></span>
+            <span>face <Seg small inline value={facef} onChange={setFacef}
+                            options={[['all','all'],['UD','UD'],['RL','RL'],['FB','FB']]}/></span></>
+        : <span>axis <Seg small inline value={axf} onChange={setAxf}
+                          options={[['all','all'],['UD','UD'],['RL','RL'],['FB','FB']]}/></span>}
+      <span>side <Seg small inline value={side} onChange={setSide}
+                      options={[['all','all'],['n','normal'],['i','inverse'],['niss','NISS']]}/></span>
+    </div>
+  ); };
+  // All results: a picked row is finished from its own state (in a worker job), and the
+  // optimal from there shows under it; the results are kept per row and settings
+  const [pick,setPick]=useState(null);
+  const [rowRes,setRowRes]=useState({});
+  // All results: search by moves. Turn marks are read as ' / 2 (’ ` ´ count as '),
+  // a move without a turn mark matches any turn of that face (R matches R, R', R2)
+  const [mq,setMq]=useState('');
+  // All results as CSV: the rows now listed (after the filters), one per line
+  const [csvDone,setCsvDone]=useState('');
+  const csvOf = rows => {
+    const q = v => { const t = String(v == null ? '' : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+    const head = ['solution', 'type', 'moves', 'side', 'scramble'];
+    return [head.join(','), ...rows.map(x => [A.fmt(x), typeOf(x), x.len, SIDE_LABEL[x.side] || x.side, resScr].map(q).join(','))].join('\n');
+  };
+  // All results: only the rows a first step reads through (EO, wrong-axis EO, ...), read
+  // with that route alone switched on and the rest of the settings as they are
+  const [fromOf,setFromOf]=useState({});
+  // the DR reading settings (as Best solutions reads them), for the from filter and the recon
+  const drLimR = { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
+    stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP,
+    efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE };
+  const FROM_OPTS = {
+    DR: [['all','all'],['eo','EO'],['wa','wrong-axis EO'],['ef','EO-free']],
+    Xs: [['all','all'],['seo','slice EO'],['co','CO']],
+    ps: [['all','all'],['eo','EO'],['z','EO-0s8d']],
+    zc: [['all','all'],['eo','EO'],['sh','Shiftable EO']] };
+  const fromNow = fromOf[ltab] || 'all';
+  // "from" reads every first step within its own (EO) settings: the RZP as set, then the
+  // RZP opened up (any length, NISS, every trigger), then no RZP at all
+  const ALLT = n => Array.from({ length: n }, () => true);
+  const drOpen = { ...drLimR, rzp: 20, rzpS: 20, stepR: false, waRzp: 20, waRzpS: 20, stepW: false,
+                   efRzp: 20, efRzpS: 20, stepF: false, rzpBefore: true, rzpDuring: true,
+                   triggers: ALLT(TRG.length), waTrg: ALLT(3), efTrg: ALLT(EF.length) };
+  const drTries = [drLimR, drOpen, { ...drOpen, useRZP: false }];
+  const xsTries = [xsSet, { ...xsSet, rzpStep: false, rzp: 20, rzpNiss: true, drStep: false,
+                            trg: ALLT(TRG.length), feTrg: ALLT(A ? A.XS_FE_TRIGGERS.length : 0) }];
+  const laneOpen = L => ({ ...L, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length) });
+  const psOpenR = { ...psSet, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length),
+                    lanes: { n: laneOpen(psSet.lanes.n), z: laneOpen(psSet.lanes.z) } };
+  const psTries = [psSet, psOpenR, { ...psOpenR, rzpOn: false, lanes: { n: { ...psOpenR.lanes.n, rzpOn: false }, z: { ...psOpenR.lanes.z, rzpOn: false } } }];
+  const zcOpenR = { ...zcSet, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length),
+                    lanes: { eo: laneOpen(zcSet.lanes.eo), sh: laneOpen(zcSet.lanes.sh) } };
+  const zcTries = [zcSet, zcOpenR, { ...zcOpenR, rzpOn: false, lanes: { eo: { ...zcOpenR.lanes.eo, rzpOn: false }, sh: { ...zcOpenR.lanes.sh, rzpOn: false } } }];
+  // "from RZP" (its own switch, apart from the EO kinds): only the rows that read through an
+  // RZP within the RZP settings (the settings as they are, the first of the tries)
+  const [rzpFOf,setRzpFOf]=useState({});
+  const rzpNow = !!rzpFOf[ltab];
+  const kindsOf = tries => {
+    const m = new Map(), key = (g, x) => g + '|' + A.fmt(x);
+    try{
+      if(ltab === 'DR' && raw){
+        const km = A.drKinds(raw.list, tries.dr, raw.scramble);
+        for(const [x, ks] of km) m.set(key('DR', x), ks);
+      } else if(ltab === 'Xs' && res){
+        for(const g of ['fe1s','fe2s','fe3s']) if(res[g]) for(const x of res[g].list){
+          let r = null;
+          for(const XS of tries.xs){ try{ r = A.xsRead({ ...x, goal: g }, resScr, XS); }catch(e){} if(r) break; }
+          const ks = new Set(r ? ['seo'] : []);
+          // CO first: within the CO moves and NISS, whether or not the CO way in is on
+          if(coRead(x.nm, x.im, { ...xsSet.co, on: true })) ks.add('co');
+          m.set(key(g, x), ks);
+        }
+      } else if(ltab === 'ps' && res && res.pseudo){
+        for(const [x, ks] of A.psKinds(res.pseudo.list, tries.ps, resScr)) m.set(key('pseudo', x), ks);
+      } else if(ltab === 'zc' && res){
+        for(const g of ['0c2e','0c4e','0c8e']) if(res[g]) for(const x of res[g].list){
+          const ks = new Set(), xg = { ...x, goal: g };
+          for(const Z of tries.zc){
+            try{ if(A.zcRead(xg, resScr, { ...Z, eoOn: true, shOn: false })) ks.add('eo'); }catch(e){}
+            try{ if(A.zcRead(xg, resScr, { ...Z, eoOn: false, shOn: true })) ks.add('sh'); }catch(e){}
+          }
+          m.set(key(g, x), ks);
+        }
+      }
+    }catch(e){}
+    return m;
+  };
+  const fromKinds = useMemo(() => {
+    if((fromNow === 'all' && !rzpNow) || !A || (!res && !raw)) return null;
+    return {
+      loose: fromNow !== 'all' && !rzpNow ? kindsOf({ dr: drTries, xs: xsTries, ps: psTries, zc: zcTries }) : null,
+      strict: rzpNow ? kindsOf({ dr: [drLimR], xs: [xsSet], ps: [psSet], zc: [zcSet] }) : null };
+  }, [fromNow, rzpNow, ltab, A, res, raw, resScr, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp,
+      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg,
+      pairEO, pairEOMax, useRZP, efEom, efRzp, efTrg, subLimE, xsKey, zcKey, JSON.stringify(psSet)]);
+  const kindsAt = x => { if(!fromKinds) return null;
+    return (fromKinds.strict || fromKinds.loose).get(x.goal + '|' + A.fmt(x)) || new Set(); };
+  const fromOK = x => {
+    const ks = kindsAt(x);
+    if(!ks) return true;
+    return fromNow === 'all' ? ks.size > 0 : ks.has(fromNow);
+  };
+  // the first step a picked row's recon is written from
+  const fromOfRow = x => { if(fromNow !== 'all') return fromNow;
+    const ks = rzpNow ? kindsAt(x) : null; return ks && ks.size ? [...ks][0] : 'all'; };
+  const movesOf = s => String(s).split('//')[0].replace(/[’‘`´]/g, "'")
+    .replace(/[()\[\],]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const matchMoves = (sol, q) => {
+    const want = movesOf(q);
+    if(!want.length) return true;
+    const have = movesOf(sol);
+    for(let i = 0; i + want.length <= have.length; i++)
+      if(want.every((w, j) => {
+        const h = have[i + j];
+        if(/['2]$/.test(w)) return h === w;
+        return h.replace(/['2]$/, '') === w;
+      })) return true;
+    return false;
+  };
+  const famOf = g => g === 'DR' ? 'dr' : /^fe/.test(g) ? 'xs' : g === 'pseudo' ? 'ps' : 'zc';
+  // a family row's label: "DR-1s (RL, 4a3, layer UD)" - the corner colour, the subset and
+  // the face the colour points to (pseudo DR rows carry "4b2, layer UD" in htr already)
+  const famRowLab = x => /^fe/.test(x.goal)
+    ? LABEL[x.goal] + ' (' + AX[x.coColor != null ? x.coColor : x.axis] + (x.htr ? ', ' + x.htr : '')
+      + (x.coFace != null ? ', layer ' + AX[x.coFace] : '') + ')'
+    : LABEL[x.goal] + ' (' + AX[x.coFace != null ? x.coFace : x.axis] + (x.htr ? ', ' + x.htr : '') + ')';
+  // the All results type column: DR-Xs and pseudo DR always with colour and face, as the
+  // solver sees them (traded on the inverse: a row played on the inverse, or mostly so)
+  const typeOf = x => {
+    if(!/^fe/.test(x.goal) && x.goal !== 'pseudo')
+      return LABEL[x.goal] + ' ' + AX[x.coFace != null ? x.coFace : x.axis] + (x.htr ? ' ' + x.htr : '');
+    const cf = cfOf(x);
+    if(!cf) return LABEL[x.goal] + ' ' + AX[x.coColor != null ? x.coColor : x.axis] + (x.subset ? ' ' + x.subset : '');
+    return LABEL[x.goal] + (x.subset ? ' ' + x.subset : '') + ' ' + AX[cf[0]] + '-color ' + AX[cf[1]] + '-face';
+  };
+  const rowLab = x => famRowLab(x);
+  const rowKey = x => {
+    const f = famOf(x.goal);
+    return [resScr, x.goal, A.fmt(x), JSON.stringify(qtEOf(f)),
+            f === 'xs' ? JSON.stringify(xsFx) : f === 'zc' ? JSON.stringify([zcSet, zcFx]) : JSON.stringify(brkE),
+            fromNow, rzpNow ? 'rzp' : '', fromNow === 'all' && !rzpNow ? '' : f === 'dr' ? JSON.stringify(drLimR) : f === 'xs' ? xsKey
+              : f === 'ps' ? JSON.stringify(psSet) : ''].join('|');
+  };
+  const pickRow = x => {
+    const k = rowKey(x);
+    if(pick === k){ setPick(null); return; }
+    setPick(k);
+    if(rowRes[k] !== undefined) return;
+    setRowRes(o => ({ ...o, [k]: 'busy' }));
+    const { __ff, __fp, __zf, __zp, __xr, __tw, ...xc } = x;
+    callEngine('rowFin', { x: xc, scr: resScr, g: x.goal, qt: qtEOf(famOf(x.goal)), fx: xsFx,
+                           set: zcSet, zfx: zcFx, lab: rowLab(x),
+                           from: fromOfRow(x), drLim: drLimR, xsSet, psSet,
+                           drTries: rzpNow ? [drLimR] : drTries, xsTries: rzpNow ? [xsSet] : xsTries,
+                           psTries: rzpNow ? [psSet] : psTries, zcTries: rzpNow ? [zcSet] : zcTries,
+                           brk: famOf(x.goal) === 'dr' ? brkE : null })
+      .then(r => setRowRes(o => ({ ...o, [k]: r || null })))
+      .catch(() => setRowRes(o => { const n = { ...o }; delete n[k]; return n; }));
+  };
+  // called as a function, not as <List/>: a component made anew on every render would be
+  // mounted afresh each time, and the search box would lose its focus after every letter
+  const List = ({goals,name}) => {
+    const rows = listOf(goals, true).filter(x => matchMoves(A.fmt(x), mq) && fromOK(x));
+    const lens = [...new Set(listOf(goals, true, true).map(x=>x.len))];
+    const n = show[name] || 40;
+    // has this family been searched for the scramble now in the box?
+    const searched = resScr === scr && goals.some(g =>
+      g === 'DR' ? !!raw : !!(res && res[g]));
+    return (
+      <div>
+        <Controls lens={lens} fam={goals.join()}/>
+        <div className="ctrl"><span>from <Help k="from" name="from"/> <Seg small inline value={fromNow}
+          onChange={v => setFromOf(o => ({ ...o, [ltab]: v }))} options={FROM_OPTS[ltab]}/></span></div>
+        <div className="ctrl"><span>from RZP <Help k="fromRzp" name="from RZP"/> <Seg small inline value={rzpNow ? 'on' : 'off'}
+          onChange={v => setRzpFOf(o => ({ ...o, [ltab]: v === 'on' }))}
+          options={[['off','off'],['on','within the RZP settings']]}/></span></div>
+        <div className="mq">
+          <input type="text" value={mq} onChange={e=>setMq(e.target.value)} spellCheck={false}
+                 aria-label="Search by moves" placeholder="R' U' F"/>
+          {mq && <button type="button" onClick={()=>setMq('')} aria-label="Clear search">Clear</button>}
+        </div>
+        <div className="list-hd">
+          <p className="stat">{rows.length} results{mq ? ' for "' + mq + '"' : ''}</p>
+          <span className="csv-bt">
+            <button type="button" className="ghost" disabled={!rows.length} onClick={()=>{
+              try{ copyText(csvOf(rows)); setCsvDone('copy'); setTimeout(()=>setCsvDone(''), 1200); }catch(e){} }}>
+              {csvDone === 'copy' ? 'Copied' : 'Copy CSV'}</button>
+            <button type="button" className="ghost" disabled={!rows.length} onClick={()=>{
+              const blob = new Blob([csvOf(rows)], { type: 'text/csv' });
+              const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+              a.download = (name + ' results.csv').replace(/[^A-Za-z0-9 ._-]/g, ''); a.click();
+              setTimeout(() => URL.revokeObjectURL(a.href), 1000); }}>Download CSV</button>
+          </span>
+        </div>
+        {rows.length===0
+          ? <div className="empty"><span>{searched ? 'No results' : 'Not searched'}</span></div>
+          : <>
+              <div className="tbl">
+                <div className="tr th"><span>solution</span><span>type</span>
+                  <span style={{textAlign:'right'}}>moves</span><span>side</span></div>
+                {rows.slice(0,n).map((x,i)=>{ const k = rowKey(x), sel = pick === k, rr0 = rowRes[k],
+                  rr = rr0 && typeof rr0 === 'object' && fromOfRow(x) === 'co' ? { ...rr0, coFirst: true } : rr0;
+                  return (<Fragment key={i}>
+                    <div className={'tr pick' + (sel ? ' sel' : '')} role="button" tabIndex={0} aria-expanded={sel}
+                         onClick={()=>pickRow(x)} onKeyDown={e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); pickRow(x); } }}>
+                      <code>{A.fmt(x)}</code>
+                      <span className="ty">{typeOf(x)}</span>
+                      <span className="n">{x.len}</span>
+                      <span className="sd">{SIDE_LABEL[x.side]}</span>
+                    </div>
+                    {sel && <div className="tr-fin">
+                      {rr === 'busy' || rr === undefined ? <p className="stat">Finding the optimal\u2026</p>
+                       : rr ? <SolCard pref={prefR} q={rr} onCopy={kd => copyQ('row:' + k, rr, kd)} copied={cpOf('row:' + k)}/>
+                       : <p className="stat">No finish found</p>}
+                    </div>}
+                  </Fragment>); })}
+              </div>
+              {rows.length>n &&
+                <button type="button" className="more" onClick={()=>setShow({...show,[name]:n+100})}>
+                  Show {Math.min(100,rows.length-n)} more</button>}
+            </>}
+      </div>
+    );
+  };
+
+  // recompute the readable solutions from the stored search whenever the stage settings
+  // change - no re-search, just a re-reading
+  // only a stage setting or a new search changes the reading, so switching tabs (also
+  // while a search runs) reuses it
+  const verb = useMemo(() => {
+    if(!raw || !A) return null;
+    try{
+      return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
+                                     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+                                     nissEO, rzpBefore, rzpDuring, triggers:trg,
+                                     pairEO, pairEOMax, useRZP, eoFree,
+                                     efEom, efRzp, efTrg, subLim:subLimE,
+                                     edh, wrongAxis, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
+    }catch(e){ return []; }
+  }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+      nissEO, rzpBefore, rzpDuring, trg,
+      pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
+  // the best pseudo DR reached from an EO, with its shortest finish; only the best is
+  // shown, since the finish search is bounded by it and a +1 list would not be complete
+  // worked out with the search (it takes a few seconds), for the EO settings of that search
+  const psR = res && res.pseudo && res.pseudo.route;
+  const psRoute = psR ? psR.val : null;
+  const psStale = !!psR && psR.key !== JSON.stringify(psSet);
+  const xsCoWas = res && res.__xsCo ? JSON.parse(res.__xsCo) : null;
+  const xsCoStale = !!xsCoWas && !xsCoWas.all && xsCoOn
+    && (!xsCoWas.on || xsCoMax > xsCoWas.max || (xsCoNiss && !xsCoWas.niss));
+  const xsStale = !!res && ((res.__xsQt !== undefined && res.__xsQt !== JSON.stringify([qtXs, xsFx])) || xsCoStale);
+  const zcStale = !!res && res.__zcK !== undefined && res.__zcK !== JSON.stringify([zcSet, zcFx, qtZc]);
+  // results that the settings now ask more of than the search gave: offer to search those
+  // parts again (once per change of settings, unless declined)
+  const XSG = ['fe1s','fe2s','fe3s'], ZCG = ['0c2e','0c4e','0c8e'];
+  const staleOf = { dr: drStale, xs: xsStale || XSG.some(deeper), ps: psStale || deeper('pseudo'),
+                    zc: zcStale || ZCG.some(deeper) };
+  const staleKey = JSON.stringify(staleOf) + '|' + resScr;
+  const [noRe,setNoRe]=useState(null);
+  // the per-result note stays only as a reminder after "No" (the dialog asks first)
+  const staleNote = noRe === staleKey;
+  const askNow = !busy && resScr === scr && Object.values(staleOf).some(Boolean) && noRe !== staleKey;
+  // shown once the settings have rested a moment, so moving a slider is not interrupted
+  const setKey = askNow ? staleKey + '|' + JSON.stringify([drCover, limE, qtXs, xsFx, psSet, zcSet, qtZc]) : '';
+  const [askK,setAskK]=useState('');
+  useEffect(() => { if(!setKey){ setAskK(''); return; }
+    const t = setTimeout(() => setAskK(setKey), 800); return () => clearTimeout(t); }, [setKey]);
+  const askRe = askNow && askK === setKey;
+  const block = q => q.lines.map(([mv,lab,n])=>mv.padEnd(28)+' // '+lab+' '+n)
+    .concat([(q.finText || q.fin.join(' ')).padEnd(28)+' // finish '+q.total,
+             '',
+             q.lin.join(' ')+'  ('+q.total+')']).join('\n');
+  // each route gets its own best, so turning one on never hides another's shortest
+  const ROUTES = [
+    { id:'edh',  name:'EDH',            on:edh,
+      pick:q => q.kind==='EO->RZP' || q.kind==='EO->DR' },
+    { id:'wa',   name:'wrong-axis DR',  on:wrongAxis,
+      pick:q => q.kind.startsWith('wrong-axis') },
+    { id:'ef',   name:'EO-free',        on:eoFree,
+      pick:q => q.kind==='EO-free' },
+  ];
+  // DR-Xs in the optimal tab: every DR-Xs result whose slice fix and finish were worked
+  // out, written as stages like the other routes, best total first
+  const XS_GOALS = ['fe1s', 'fe2s', 'fe3s'];
+  const xsOn = XS_GOALS.some(g => on[g]);
+  const xsSearched = resScr === scr && XS_GOALS.some(g => on[g] && res && res[g]);
+  // the finishes come in one job after the searches; until then a row has no __ff at all
+  const xsFinished = xsSearched && XS_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__ff !== undefined));
+  // DR-0cXe has no finish here, so its best is the shortest state
+  const ZC_GOALS = ['0c2e', '0c4e', '0c8e'];
+  const zcOn = ZC_GOALS.some(g => on[g]);
+  const zcSearched = resScr === scr && ZC_GOALS.some(g => on[g] && res && res[g]);
+  const zcDone = resScr === scr && ZC_GOALS.every(g => !on[g] || (res && res[g]));
+  // with the route on, the EO / Shiftable EO -> DR-0cXe reading of each row, best first
+  const zcRoute = useMemo(() => {
+    if(!A || !res || !zcOnR || resScr !== scr) return null;
+    const all = [];
+    // once the finishing has run, the rows with a finish (DR step + optimal finish)
+    const fin = ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
+    for(const g of ZC_GOALS){
+      if(!on[g] || !res[g]) continue;
+      for(const x of res[g].list){
+        if(x.len > lim[g]) continue;
+        let r = null;
+        try{ r = A.zcRead({ ...x, goal: g }, resScr, zcSet); }catch(e){}
+        if(!r) continue;
+        if(fin){ if(x.__zf) all.push({ ...x.__zf, eo: r.eo, kind: r.kind }); }
+        else all.push(r);
+      }
+    }
+    all.sort((u, v) => u.total - v.total || u.eo - v.eo);
+    const b = all.length ? all[0].total : 0;
+    return { all, best: b, opt: all.filter(q => q.total === b), plus: all.filter(q => q.total === b + 1) };
+  }, [res, A, resScr, scr, zcOnR, zcKey, on, lim]);
+  const zcBest = (() => {
+    if(!zcSearched) return null;
+    const all = ZC_GOALS.filter(g => on[g] && res[g])
+      .flatMap(g => res[g].list.filter(x => x.len <= lim[g]).map(x => ({ ...x, goal: g })));
+    if(!all.length) return null;
+    const m = Math.min(...all.map(x => x.len));
+    return { len: m, rows: all.filter(x => x.len === m) };
+  })();
+  // the DR search goes one axis at a time; while it runs the DR lists are partial
+  const drPartial = !!busy && busy.startsWith('searching DR \u2014');
+  const xs = (() => {
+    const all = [];
+    // from one RZP-Xs: only the rows up to its shortest + span (rows read through it)
+    const xsRows = xsSearched && A ? listOf(XS_GOALS) : [];
+    const xsSp = spanOfF('xs');
+    const xsUse = xsSp == null || !xsOnR ? xsRows
+      : A.spanKeep(xsRows, x => x.__xr ? A.prefixKey(x.__xr.lines.slice(0, 2)) : 'x' + A.fmt(x), x => x.len, xsSp);
+    for(const x of xsUse){
+      const f = x.__ff;
+      if(!f) continue;
+      const xl = famRowLab(x);
+      const r = x.__xr;
+      all.push({
+        coFirst: !r && !!x.__co,
+        lines: (r ? [r.lines[0], r.lines[1], [r.lines[2][0], xl, x.len]] : [[A.fmt(x), xl, x.len]])
+          .concat([[f.fixText || '.', 'slice fix \u2192 DR (' + AX[f.axis] + ', '
+                             + f.sub.name + ',' + f.sub.edges + 'e)', f.drLen]]),
+        finText: f.finText, htrText: f.htrText, restText: f.restText, htrMoves: f.htrMoves,
+        fin: f.lin, lin: f.lin, total: f.total });
+    }
+    all.sort((u, v) => u.total - v.total);
+    const b = all.length ? all[0].total : 0;
+    return { all, best: b, opt: all.filter(q => q.total === b),
+             plus: all.filter(q => q.total === b + 1) };
+  })();
+  const groups = ROUTES.filter(r => r.on).map(r => {
+    const all = verb ? verb.filter(r.pick) : [];
+    const b = all.length ? all[0].total : 0;
+    return { ...r, all, best:b,
+             opt: all.filter(q=>q.total===b), plus: all.filter(q=>q.total===b+1) };
+  });
+
+  const FAMS = [['DR','DR'],['Xs','DR-Xs'],['ps','pseudo DR'],['zc','DR-0cXe']];
+  // kind 'recon': the stage lines as "moves // label count"; 'sol': the one-line solution
+  const copyQ = (key, q, kind) => {
+    const txt = kind === 'sol' ? q.lin.join(' ') : reconText(q, prefR);
+    copyText(txt);
+    const k2 = key + '|' + kind;
+    setCpKey(k2); setTimeout(() => setCpKey(k => k === k2 ? null : k), 1500);
+  };
+  const cpOf = key => cpKey && cpKey.startsWith(key + '|') ? cpKey.slice(key.length + 1) : null;
+  // one route's best solutions: the first one shown, the rest of the best and the +1
+  // ones behind folds
+  // the Finish limit (0: no limit), one for every DR family: longer solutions stay out of
+  // Best solutions.  It is kept under the DR key; the other keys follow it.
+  const capOf = () => { const m = pref.maxSolF || PREF_DEF.maxSolF; return m.dr || 0; };
+  const capG = (g, cap) => !cap || !g ? g : { ...g, opt: g.best <= cap ? g.opt : [], plus: g.best + 1 <= cap ? g.plus : [] };
+  const overMsg = cap => 'No solution within ' + cap;
+  const Best = ({ id, name, g: g0, stale }) => { const cap = capOf(id), g = capG(g0, cap); return cap && g0.best > cap
+    ? <Empty name={name} msg={overMsg(cap)}/> : (
+    <section className="rcard">
+      <div className="rcard-hd"><h2>{name}</h2>
+        <span className="best"><b>{g.best}</b> moves</span></div>
+      <p className="stat">{g.opt.length} at {g.best}, {g.plus.length} at {g.best + 1}</p>
+      {stale && <p className="stat">Settings changed since the search.</p>}
+      <SolCard pref={prefR} q={g.opt[0]} onCopy={k => copyQ(id + ':0', g.opt[0], k)} copied={cpOf(id + ':0')}/>
+      {g.opt.length > 1 && (
+        <button type="button" className="fold" onClick={() => setOpenOpt({ ...openOpt, [id]: !openOpt[id] })}>
+          <Car open={openOpt[id]}/>
+          {openOpt[id] ? 'Hide' : 'Show'} {g.opt.length - 1} more at {g.best} moves</button>)}
+      {openOpt[id] && g.opt.slice(1).map((q, i) => (
+        <SolCard pref={prefR} key={i} q={q} onCopy={k => copyQ(id + ':o' + i, q, k)} copied={cpOf(id + ':o' + i)}/>))}
+      {g.plus.length > 0 && (
+        <button type="button" className="fold" onClick={() => setOpenPlus({ ...openPlus, [id]: !openPlus[id] })}>
+          <Car open={openPlus[id]}/>
+          {openPlus[id] ? 'Hide' : 'Show'} {g.plus.length} at {g.best + 1} moves</button>)}
+      {openPlus[id] && g.plus.map((q, i) => (
+        <SolCard pref={prefR} key={i} q={q} onCopy={k => copyQ(id + ':p' + i, q, k)} copied={cpOf(id + ':p' + i)}/>))}
+    </section>
+  ); };
+  // the EO details dialog edits the EO of the family it was opened from
+  const eoD = openEO === 'ps' ? psE : openEO === 'zc' ? zcE
+            : { pair: pairEO, setPair: setPairEO, pairMax: pairEOMax, setPairMax: setPairEOMax };
+  // the trigger dialog: the DR tab's set or one RZP lane's own
+  const TRG_T = { dr: { trg, set: setTrg, name: 'DR triggers' },
+                  psn: { trg: psRN.trgE, set: psRN.setTrg, name: 'pseudo DR (EO): triggers', ps: true },
+                  psz: { trg: psRZ.trgE, set: psRZ.setTrg, name: 'pseudo DR (EO-0s8d): triggers', ps: true },
+                  zce: { trg: zcRE.trgE, set: zcRE.setTrg, name: 'DR-0cXe (EO): triggers' },
+                  zcs: { trg: zcRS.trgE, set: zcRS.setTrg, name: 'DR-0cXe (Shiftable EO): triggers' } };
+  const tD = TRG_T[openTrg] || TRG_T.dr;
+  const PS_CLS = ['4c4e', '3c2e', '4c2e', '7c8e'];   // the classes the pseudo DR RZP reads
+  // the longest solution shown in Best solutions, the same for every family
+  const finStage = f => { const m = pref.maxSolF || PREF_DEF.maxSolF, cur = m.dr || 0;
+    return (
+    <Stage k="fin" name="Finish">
+      {/* cells 1-6 are 20-25 moves, the last one no limit */}
+      <Slider label="Max moves" min={1} max={7} color="var(--fin)"
+              value={cur ? cur - 19 : 7}
+              show={v => v >= 7 ? 'no limit' : v + 19}
+              onChange={v => { const c = v >= 7 ? 0 : v + 19;
+                               setPref({ maxSolF: { dr: c, xs: c, ps: c, zc: c } }); }}/>
+      <Opener label="qt limits" count={qtCountOf(f)}
+              onClick={()=>{ setQtFam(f); setDview('qt'); setOpenSub(true); }}/>
+    </Stage>); };
+  const Empty = ({ name, msg }) => (<div className="empty"><b>{name}</b><span>{msg}</span></div>);
+
+  return (
+    <div className={'wrap' + (pref.theme === 'light' ? ' light' : '') + ' sz-' + pref.size
+                    + (pref.layout === 'stack' ? ' stack' : pref.layout === 'side' ? ' side' : '')}
+         style={{ '--z': pref.zoom || 1 }}>
+      <style>{CSS}</style>
+      <div className="shell">
+
+      <header className="top">
+        <h1>DR finder plus</h1>
+        <button type="button" className="ghost top-set" onClick={()=>setOpenPref(true)} aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </header>
+
+      <div className="scr">
+        <div className="scr-box">
+          <input type="text" value={scr} onChange={e=>setScr(e.target.value)} spellCheck={false}
+                 aria-label="Scramble" placeholder="Scramble"
+                 onKeyDown={e => { if(e.key === 'Enter' && !busy) go(); }}/>
+          <button type="button" className={'go' + (busy ? ' stop' : '')} onClick={busy ? stop : () => go()}>
+            {busy ? 'Stop' : 'Search'}</button>
+          {busy && <div className="prog" style={{width:pct+'%'}}/>}
+        </div>
+        <div className="scr-st">
+          {err ? <span className="err">{err}</span>
+               : busy ? <><span>{busy}</span><span className="pc">{Math.floor(pct)}%{etaText()}</span></>
+               : null}
+        </div>
+      </div>
+
+      <div className="main">
+      <aside className="panel set">
+        <Seg value={stab} onChange={setStab} options={FAMS}/>
+
+        {stab==='DR' && <>
+        <Route title="DR" flow="EO / wrong-axis EO / EOM → RZP → DR" on={edh || wrongAxis || eoFree}
+               open={openDRr} onOpen={()=>setOpenDRr(v=>!v)}>
+          <Branch name="EO" on={edh} setOn={setEdh}
+                  open={openA} onOpen={()=>setOpenA(v=>!v)}>
+            <Stage k="eo" name="EO">
+              <Slider label="Max moves" value={eoMax} max={5} color="var(--eo)" onChange={setEO}/>
+              <Check on={nissEO} onChange={setNissEO}>NISS EO</Check>
+              <Opener label="Details" count={pairEO ? <span className="cnt-s">F B {pairEOMax}</span> : 'default'} onClick={()=>setOpenEO('dr')}/>
+            </Stage>
+            <Stage k="rzp" name="RZP" off={!useRZP}
+                   right={<Switch on={useRZP} onChange={setUseRZP} label="RZP"/>}>
+              <div className={'stack' + (useRZP ? '' : ' dis')}>
+                <CountSwitch step={stepR} onSet={toStepR}/>
+                {stepR
+                  ? <Slider label="Moves in step" value={rzpS} max={5} color="var(--rzp)" plus onChange={setRzpS}/>
+                  : <Slider label="Max moves" value={rzpMax} max={7} color="var(--rzp)" onChange={setRZP}/>}
+                <Check on={rzpBefore} onChange={setRzpBefore}>NISS before step</Check>
+                <Check on={rzpDuring} onChange={setRzpDuring}>NISS during step</Check>
+                <Opener label="Triggers" count={trg.filter(Boolean).length+'/'+trg.length} onClick={()=>setOpenTrg('dr')}/>
+              </div>
+            </Stage>
+          </Branch>
+          <Branch name="wrong-axis" on={wrongAxis} setOn={setWrongAxis}
+                  open={openB} onOpen={()=>setOpenB(v=>!v)}>
+            <Stage k="eo" name="wrong-axis EO">
+              <Slider label="Max moves" value={waEo} max={3} color="var(--eo)" onChange={setWaEOv}/>
+            </Stage>
+            <Stage k="rzp" name="RZP">
+              <CountSwitch step={stepW} onSet={toStepW}/>
+              {stepW
+                ? <Slider label="Moves in step" value={waRzpS} max={4} color="var(--rzp)" plus onChange={setWaRzpS}/>
+                : <Slider label="Max moves" value={waRzp} max={5} color="var(--rzp)" onChange={setWaRZPv}/>}
+              <Opener label="Triggers" count={waTrg.filter(Boolean).length + '/' + waTrg.length} onClick={()=>setOpenWaT(true)}/>
+            </Stage>
+          </Branch>
+          <Branch name="EO-free" on={eoFree} setOn={setEoFree}
+                  open={openC} onOpen={()=>setOpenC(v=>!v)}>
+            <Stage k="eo" name="EOM">
+              <Slider label="Max moves" value={efEom} max={2} color="var(--eo)" onChange={setEfEom}/>
+            </Stage>
+            <Stage k="rzp" name="RZP">
+              <CountSwitch step={stepF} onSet={toStepF}/>
+              {stepF
+                ? <Slider label="Moves in step" value={efRzpS} max={3} color="var(--rzp)" plus onChange={setEfRzpS}/>
+                : <Slider label="Max moves" value={efRzp} max={4} color="var(--rzp)" onChange={setEfRzp}/>}
+              <Opener label="Triggers" count={efTrg.filter(Boolean).length+'/'+efTrg.length} onClick={()=>setOpenEF(true)}/>
+            </Stage>
+          </Branch>
+          <Stage k="dr" name="DR">
+            <Slider label="Max moves" value={drMax} max={14} color="var(--dr)" onChange={setDR}/>
+            <Opener label="Details" count={[subOn && 'subset limits', brkOn && 'DR-breaking', spanOn && 'RZP +' + span]
+                      .filter(Boolean).join(', ') || 'off'} onClick={()=>setOpenDrD(true)}/>
+          </Stage>
+          {finStage('dr')}
+        </Route>
+        </>}
+
+        {stab==='Xs' && (
+        <Route title="DR-Xs" flow="Slice EO → RZP-Xs → DR-Xs" on={on.fe1s || on.fe2s || on.fe3s}
+               open={openXs} onOpen={()=>setOpenXs(v=>!v)}>
+          <Branch name="Slice EO" on={xsOnR} setOn={setXsOnR}
+                  open={xsOpenS} onOpen={()=>setXsOpenS(v=>!v)}>
+          <Stage k="eo" name="Slice EO">
+            <Slider label="Max moves" value={xsSeo} max={3} color="var(--eo)" onChange={setXsSeo}/>
+            <Check on={xsSeoNiss} onChange={setXsSeoNiss}>NISS slice EO</Check>
+          </Stage>
+          <Stage k="rzp" name="RZP-Xs">
+            <CountSwitch step={xsRzpStep} onSet={toXsStep}/>
+            {xsRzpStep
+              ? <Slider label="Moves in step" value={xsRzpS} max={5} color="var(--rzp)" plus onChange={setXsRzpS}/>
+              : <Slider label="Max moves" value={xsRzp} max={7} color="var(--rzp)" onChange={setXsRzp}/>}
+            <div className={xsOnR ? '' : 'dis'}><Check on={xsRzpNiss} onChange={setXsRzpNiss}>NISS during step</Check></div>
+            <Opener label="Triggers" onClick={()=>setOpenXsT(true)}
+                    count={(xsTrgE.filter(Boolean).length + xsFeE.filter(Boolean).length) + '/' + (xsTrgE.length + xsFeE.length)}/>
+          </Stage>
+          </Branch>
+          <Branch name="CO" on={xsCoOn} setOn={setXsCoOn}
+                  open={xsOpenC} onOpen={()=>setXsOpenC(v=>!v)}>
+          <Stage k="eo" name="CO">
+            <Slider label="Max moves" value={xsCoMax} max={5} color="var(--eo)" onChange={setXsCoMax}/>
+            <Check on={xsCoNiss} onChange={setXsCoNiss}>NISS CO</Check>
+          </Stage>
+          </Branch>
+          <Stage k="dr" name="DR-Xs">
+            <div className={xsOnR ? '' : 'dis'}><CountSwitch step={xsDrStep} onSet={toXsDrStep}/></div>
+            {['fe1s','fe2s','fe3s'].map(g=>(
+              <div key={g} className={'fam'+(on[g]?'':' off')}>
+                <div className="fam-hd"><span>{LABEL[g]}</span>
+                  <Switch on={on[g]} onChange={v=>setOn({...on,[g]:v})} label={LABEL[g]}/></div>
+                {xsDrPer
+                  ? <Slider label="Moves in step" value={xsDrS[g]} max={9} color="var(--dr)" plus
+                            onChange={v=>setXsDrS(o=>({...o,[g]:v}))}/>
+                  : <Slider label="Max moves" value={lim[g]} max={CAP[g]} color="var(--dr)"
+                            onChange={v=>setLim({...lim,[g]:v})}/>}
+              </div>))}
+            <div className={xsOnR ? '' : 'dis'}>{spanOpener('xs')}</div>
+          </Stage>
+          <Stage k="dr" name="Slice fix">
+            <Seg small value={xsFixMode} onChange={setXsFixMode}
+                 options={[['len','max moves'],['plus','shortest +n']]}/>
+            {xsFixMode === 'len'
+              ? <Slider label="Max moves" value={xsFixLen} max={7} color="var(--dr)" onChange={v=>setXsFixLen(Math.max(3, v))}/>
+              : <>
+                  <Slider label="Moves over the shortest" value={xsFixPlus} max={2} color="var(--dr)" plus onChange={setXsFixPlus}/>
+                  <Check on={xsFixSep} onChange={setXsFixSep} help="perSide">Shortest per side (NISS)</Check>
+                </>}
+          </Stage>
+          {finStage('xs')}
+        </Route>)}
+
+        {stab==='zc' && (
+        <Route title="DR-0cXe" flow="EO / Shiftable EO → RZP → DR-0cXe" on={on["0c2e"] || on["0c4e"] || on["0c8e"]}
+               open={openZc} onOpen={()=>setOpenZc(v=>!v)}>
+          <Branch name="EO" on={zcEoOn} setOn={setZcEoOn}
+                  open={zcOpenE} onOpen={()=>setZcOpenE(v=>!v)}>
+            <Stage k="eo" name="EO">
+              <Slider label="Max moves" value={zcE.max} max={5} color="var(--eo)" onChange={zcE.setMax}/>
+              <Check on={zcE.niss} onChange={zcE.setNiss}>NISS EO</Check>
+              <Opener label="Details" count={zcE.pair ? <span className="cnt-s">F B {zcE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('zc')}/>
+            </Stage>
+            <RzpStage r={zcRE} eoTop={zcE.max} onTrg={()=>setOpenTrg('zce')}/>
+          </Branch>
+          <Branch name="Shiftable EO" on={zcShOn} setOn={setZcShOn}
+                  open={zcOpenS} onOpen={()=>setZcOpenS(v=>!v)}>
+            <Stage k="eo" name="Shiftable EO">
+              <Slider label="Max moves" value={zcSh} max={4} color="var(--eo)" onChange={setZcSh}/>
+              <Check on={zcShNiss} onChange={setZcShNiss}>NISS during step</Check>
+            </Stage>
+            <RzpStage r={zcRS} eoTop={zcSh} onTrg={()=>setOpenTrg('zcs')}/>
+          </Branch>
+          <Stage k="dr" name="DR-0cXe">
+            {['0c2e','0c4e','0c8e'].map(g=>(
+              <div key={g} className={'fam'+(on[g]?'':' off')}>
+                <div className="fam-hd"><span>{LABEL[g]}</span>
+                  <Switch on={on[g]} onChange={v=>setOn({...on,[g]:v})} label={LABEL[g]}/></div>
+                <Slider label="Max moves" value={lim[g]} max={CAP[g]} color="var(--dr)"
+                        onChange={v=>setLim({...lim,[g]:v})}/>
+              </div>))}
+            <div className={zcOnR ? '' : 'dis'}>{spanOpener('zc')}</div>
+          </Stage>
+          <Stage k="dr" name="DR">
+            <Seg small value={zcDrMode} onChange={setZcDrMode}
+                 options={[['len','max moves'],['plus','shortest +n']]}/>
+            {zcDrMode === 'len'
+              ? <Slider label="Max moves" value={zcDrLen} max={8} color="var(--dr)" onChange={v=>setZcDrLen(Math.max(1, v))}/>
+              : <>
+                  <Slider label="Moves over the shortest" value={zcDrPlus} max={2} color="var(--dr)" plus onChange={setZcDrPlus}/>
+                  <Check on={zcDrSep} onChange={setZcDrSep} help="perSide">Shortest per side (NISS)</Check>
+                </>}
+          </Stage>
+          {finStage('zc')}
+        </Route>)}
+
+        {stab==='ps' && (
+        <Route title="Pseudo DR" flow="EO or EO-0s8d → RZP → pseudo DR" on={on.pseudo}
+               open={openPs} onOpen={()=>setOpenPs(v=>!v)}>
+          <Branch name="EO" on={psLaneN} setOn={setPsLaneN}
+                  open={psOpenN} onOpen={()=>setPsOpenN(v=>!v)}>
+            <Stage k="eo" name="EO">
+              <Slider label="Max moves" value={psE.max} max={5} color="var(--eo)" onChange={psE.setMax}/>
+              <Check on={psE.niss} onChange={psE.setNiss}>NISS EO</Check>
+              <Opener label="Details" count={psE.pair ? <span className="cnt-s">F B {psE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ps')}/>
+            </Stage>
+            <RzpStage r={psRN} eoTop={psE.max} onTrg={()=>setOpenTrg('psn')}/>
+          </Branch>
+          <Branch name="EO-0s8d" on={psLaneZ} setOn={setPsLaneZ}
+                  open={psOpenZ} onOpen={()=>setPsOpenZ(v=>!v)}>
+            <Stage k="eo" name="EO-0s8d">
+              <Slider label="Max moves" value={psEo0} max={3} color="var(--eo)" onChange={setPsEo0}/>
+              <Check on={psNiss0} onChange={setPsNiss0}>NISS during step</Check>
+            </Stage>
+            <RzpStage r={psRZ} eoTop={psEo0} onTrg={()=>setOpenTrg('psz')}/>
+          </Branch>
+          <Stage k="dr" name="Pseudo DR">
+            <Slider label="Max moves" value={lim.pseudo} max={CAP.pseudo} color="var(--dr)"
+                    onChange={v=>setLim({...lim, pseudo:v})}/>
+            {spanOpener('ps')}
+          </Stage>
+          {finStage('ps')}
+        </Route>)}
+
+        <div className="set-ft">
+          <button type="button" className="ghost" onClick={()=>setOpenPre(true)}>Presets</button>
+          <button type="button" className="ghost" onClick={resetAll}>Reset defaults</button>
+        </div>
+      </aside>
+
+      <main>
+        <div className="res-bar">
+          <Seg value={tab==='opt'?'opt':'list'} onChange={setTab}
+               options={[['opt','Best solutions'],['list','All results']]}/>
+          {tab==='opt' && raw && <span className="note">{raw.list.length.toLocaleString()} DR states searched</span>}
+        </div>
+        {askRe && (
+          <div className="modal-bg mid" onClick={()=>setNoRe(staleKey)}>
+            <div className="ask" role="alertdialog" aria-label="Search again" onClick={e=>e.stopPropagation()}>
+              <p>Some results are from the old settings ({Object.entries(staleOf).filter(([, v]) => v)
+                .map(([k]) => ({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[k]).join(', ')}).
+                Search them again?</p>
+              <div className="ask-bt">
+                <button type="button" className="ghost" onClick={()=>setNoRe(staleKey)}>No</button>
+                <button type="button" className="go small" autoFocus onClick={()=>go(staleOf)}>Yes</button>
+              </div>
+            </div>
+          </div>)}
+
+        {tab==='opt' && <>
+          {groups.map(g => g.all.length
+            ? <Best key={g.id} id={g.id} name={g.name} g={g} stale={drStale && staleNote}/>
+            : <Empty key={g.id} name={g.name}
+                     msg={busy && (!raw || raw.list.length === 0 || drPartial) ? 'Searching\u2026'
+                          : raw ? (drStale && staleNote ? 'Settings changed since the search.' : 'No solution') : 'Not searched'}/>)}
+
+          {xsOn && (xs.all.length
+            ? <Best id="xs" name="DR-Xs" g={xs} stale={xsStale && staleNote}/>
+            : <Empty name="DR-Xs" msg={busy && !xsFinished ? 'Searching\u2026'
+                                      : !xsSearched ? 'Not searched' : 'No solution'}/>)}
+
+          {on.pseudo && (psRoute && !(capOf('ps') && psRoute.total > capOf('ps'))
+            ? <section className="rcard">
+                <div className="rcard-hd"><h2>Pseudo DR</h2>
+                  <span className="best"><b>{psRoute.total}</b> moves</span></div>
+                {psStale && staleNote && <p className="stat">Settings changed since the search.</p>}
+                <SolCard pref={prefR} q={psRoute} onCopy={k => copyQ('ps', psRoute, k)} copied={cpOf('ps')}/>
+              </section>
+            : <Empty name="Pseudo DR" msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
+                                          : psRoute ? overMsg(capOf('ps')) : 'No solution'}/>)}
+
+          {zcOn && zcOnR && (zcRoute && zcRoute.all.length
+            ? <Best id="zc" name="DR-0cXe" g={zcRoute} stale={zcStale && staleNote}/>
+            : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
+          {zcOn && !zcOnR && (zcBest
+            ? <section className="rcard">
+                <div className="rcard-hd"><h2>DR-0cXe</h2>
+                  <span className="best"><b>{zcBest.len}</b> moves</span></div>
+                <p className="stat">{zcBest.rows.length} at {zcBest.len}</p>
+                <div className="tbl">
+                  {zcBest.rows.slice(0, openOpt.zc ? undefined : 5).map((x, i) => (
+                    <div className="tr" key={i}>
+                      <code>{A.fmt(x)}</code>
+                      <span className="ty">{typeOf(x)}</span>
+                      <span className="n">{x.len}</span>
+                      <span className="sd">{SIDE_LABEL[x.side]}</span>
+                    </div>))}
+                </div>
+                {zcBest.rows.length > 5 && (
+                  <button type="button" className="fold" onClick={() => setOpenOpt({ ...openOpt, zc: !openOpt.zc })}>
+                    <Car open={openOpt.zc}/>
+                    {openOpt.zc ? 'Hide' : 'Show'} {zcBest.rows.length - 5} more at {zcBest.len} moves</button>)}
+              </section>
+            : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
+        </>}
+
+        {tab!=='opt' && <div className="ltab"><Seg value={ltab} onChange={setLtab} options={FAMS}/></div>}
+        {tab!=='opt' && ltab==='DR' && List({ goals: ['DR'], name: 'DR' })}
+        {tab!=='opt' && ltab==='Xs' && List({ goals: ['fe1s','fe2s','fe3s'], name: 'DR-Xs' })}
+        {tab!=='opt' && ltab==='ps' && List({ goals: ['pseudo'], name: 'pseudo DR' })}
+        {tab!=='opt' && ltab==='zc' && List({ goals: ['0c2e','0c4e','0c8e'], name: 'DR-0cXe' })}
+      </main>
+      </div>
+      </div>
+
+      {openPref && (
+      <div className="modal-bg" onClick={()=>setOpenPref(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>Settings</span>
+            <button type="button" className="ghost" onClick={()=>setPref({ ...PREF_DEF })}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenPref(false)}>&times;</button>
+          </div>
+          <div className="modal-body pref">
+            <h3>Recon</h3>
+            <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
+            <div className="prow"><span>Comment mark</span>
+              <input type="text" className="pin" value={pref.mark} maxLength={4}
+                     onChange={e=>setPref({ mark: e.target.value })}/></div>
+            <div className="prow"><span>Move count</span>
+              <Seg small inline value={pref.count} onChange={v=>setPref({ count: v })}
+                   options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/></div>
+            <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
+              <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check></div>
+            <div className="prow"><span className="chk-l"><span>Empty step</span><Help k="empty" name="Empty step"/></span>
+              <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
+                     aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
+            <Check on={pref.htrLine} onChange={v=>setPref({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
+            <Check on={pref.zeroF} onChange={v=>setPref({ zeroF: v })} help="zeroF">EO-free: write 0fs / 0fd</Check>
+
+            <h4>EO</h4>
+            <Check on={pref.eoAx === true} onChange={v=>setPref({ eoAx: v })}>Write the EO axis</Check>
+            <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
+              <Check on={pref.eoAxP !== false} onChange={v=>setPref({ eoAxP: v })}>In ( )</Check>
+              <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check>
+              <p className="fam-ex"><code>{eoLabel('EO (UD)', { ...pref, eoAx: true })}</code></p>
+            </div>
+            <div className="prow"><span>Slice EO</span>
+              <Seg small inline value={pref.seoName} onChange={v=>setPref({ seoName: v })}
+                   options={[['Slice EO','Slice EO'],['sEO','sEO'],['other','other']]}/></div>
+            <div className={'prow sub-set' + (pref.seoName === 'other' ? '' : ' dis')}><span>other</span>
+              <input type="text" className="pin wide" value={pref.seoOther || ''} aria-label="Slice EO name"
+                     onChange={e=>setPref({ seoOther: e.target.value })}/></div>
+            <div className="prow"><span>Misoriented slice EO</span>
+              <Seg small inline value={pref.misName} onChange={v=>setPref({ misName: v })}
+                   options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
+                             ['mis-sEO','mis-sEO'],['other','other']]}/></div>
+            <div className={'prow sub-set' + (pref.misName === 'other' ? '' : ' dis')}><span>other</span>
+              <input type="text" className="pin wide" value={pref.misOther || ''} aria-label="Misoriented slice EO name"
+                     onChange={e=>setPref({ misOther: e.target.value })}/></div>
+
+            <h4>RZP</h4>
+            <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })}>RZP on its own line</Check>
+            <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
+              <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })}>With , after the RZP</Check></div>
+
+            <h4>DR</h4>
+            <div className="prow"><span>DR label</span>
+              <Seg small inline value={pref.drLabel} onChange={v=>setPref({ drLabel: v })}
+                   options={[['axis','DR (FB, 4b2,2e)'],['sub','DR (4b2,2e)'],['bare','4b2,2e']]}/></div>
+            <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
+
+            <h4>DR-Xs / pseudo DR / DR-0cXe</h4>
+            <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
+            <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
+            <div className={'sub-set' + (pref.famSub === false && pref.famCF === false ? ' dis' : '')}>
+              <Check on={pref.famParen !== false} onChange={v=>setPref({ famParen: v })}>In ( )</Check></div>
+            <p className="fam-ex"><code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
+
+            <h4>Layout</h4>
+            <Check on={pref.align} onChange={v=>setPref({ align: v })}>Line up the comments</Check>
+            <Check on={pref.full} onChange={v=>setPref({ full: v })}>Add the whole solution</Check>
+            <div className={'sub-set' + (pref.full ? '' : ' dis')}>
+              <Check on={pref.fullCount} onChange={v=>setPref({ fullCount: v })}>with its move count</Check></div>
+            <pre className="prev">{reconText(
+              (groups.find(g => g.all.length) || {}).opt?.[0] || psRoute || xs.opt[0] || {
+                lines: [["U (B' R U')", 'EO (UD)', 4], ["B'", 'DR-4c4e', 5], ["(D2 L D2 B2 L' F)", 'DR (RL, 4b2,2e)', 11]],
+                finText: "(L) R' D2 L' U2 F2 R F2 D2 B2 R2", htrText: "(L) R' D2 L' U2 F2 R", restText: "F2 D2 B2 R2",
+                htrMoves: 7, fin: [], total: 22,
+                lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre>
+
+            <h3>Display</h3>
+            <div className="prow"><span>Theme</span>
+              <Seg small inline value={pref.theme} onChange={v=>setPref({ theme: v })}
+                   options={[['dark','dark'],['light','light']]}/></div>
+            <div className="prow"><span>Text size</span>
+              <Seg small inline value={pref.size} onChange={v=>setPref({ size: v })}
+                   options={[['s','small'],['m','normal'],['l','large']]}/></div>
+            <div className="prow"><span>Object size</span>
+              <span className="zrow">
+                <input type="range" min={70} max={150} step={1} aria-label="Object size"
+                       value={Math.round((pref.zoom || 1) * 100)}
+                       onChange={e=>setPref({ zoom: +e.target.value / 100 })}/>
+                <span className="zval">{Math.round((pref.zoom || 1) * 100)}%</span>
+                <button type="button" className="ghost" onClick={()=>setPref({ zoom: 1 })}>Default</button>
+              </span></div>
+            <div className="prow"><span>Layout</span>
+              <Seg small inline value={pref.layout} onChange={v=>setPref({ layout: v })}
+                   options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
+
+            <h3>Search</h3>
+            <div className="prow"><span>DR-Xs rows finished per family</span>
+              <Seg small inline value={pref.feMax} onChange={v=>setPref({ feMax: v })}
+                   options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
+            <div className="prow"><span>DR-0cXe rows finished per family</span>
+              <Seg small inline value={pref.zcMax || 120} onChange={v=>setPref({ zcMax: v })}
+                   options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
+          </div>
+        </div>
+      </div>)}
+
+      {openXsT && (
+      <div className="modal-bg" onClick={()=>setOpenXsT(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>DR-Xs triggers</span>
+            <button type="button" className="ghost" onClick={()=>{setXsTrg(TRG.map(()=>true)); setXsFeTrg(A.XS_FE_TRIGGERS.map(()=>true));}}>All</button>
+            <button type="button" className="ghost" onClick={()=>{setXsTrg(TRG.map(()=>false)); setXsFeTrg(A.XS_FE_TRIGGERS.map(()=>false));}}>None</button>
+            <button type="button" className="ghost" onClick={()=>{setXsTrg(null); setXsFeTrg(null);}}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenXsT(false)}>&times;</button>
+          </div>
+          <div className="modal-body pref">
+            <h3>DR triggers</h3>
+            <div className="trg">
+              {TRG.map((t,i)=>(
+                <button type="button" key={i} className={'chip'+(xsTrgE[i]?' on':'')} aria-pressed={!!xsTrgE[i]}
+                      onClick={()=>{const a=[...xsTrgE];a[i]=!a[i];setXsTrg(a);}}>
+                  <span className="mv">{t}</span><span className="k">{TRGDRM[i]}</span>
+                </button>))}
+            </div>
+            <h3>DR-Xs triggers</h3>
+            <div className="trg">
+              {A && A.XS_FE_TRIGGERS.map((t,i)=>(
+                <button type="button" key={i} className={'chip'+(xsFeE[i]?' on':'')} aria-pressed={!!xsFeE[i]}
+                      onClick={()=>{const a=[...xsFeE];a[i]=!a[i];setXsFeTrg(a);}}>
+                  <span className="mv">{t}</span><span className="k">{A.XS_FE_CLASS[i]}</span>
+                </button>))}
+            </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openEO && (
+      <div className="modal-bg" onClick={()=>setOpenEO(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>{{ dr:'EO details', ps:'pseudo DR: EO details', zc:'DR-0cXe: EO details' }[openEO]}</span>
+            <button type="button" className="ghost" onClick={()=>{eoD.setPair(true);eoD.setPairMax(5);}}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenEO(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <Check on={eoD.pair} onChange={eoD.setPair} help="eoDet">F B-type EO</Check>
+            {eoD.pair && <Slider label="Max moves" value={eoD.pairMax} max={5}
+                               color="var(--eo)" onChange={eoD.setPairMax}/>}
+          </div>
+        </div>
+      </div>)}
+
+      {openSub && (
+      <div className="modal-bg" onClick={()=>{ setOpenSub(false); setDview(null); }}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>{dview === 'sub' ? 'HTR subset limits'
+                   : dview === 'qt' ? ({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset qt limits'
+                   : 'DR details'}</span>
+            <button type="button" className="ghost" onClick={()=>{
+              if(dview !== 'qt'){ setSubOn(true); setSubLim({...A.SUB_DEF}); }
+              if(dview !== 'sub') setQtSub(QT_DEF()); }}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>{ setOpenSub(false); setDview(null); }}>&times;</button>
+          </div>
+          <div className="modal-body">
+            {!dview && <>
+              <Opener label="HTR subset limits" onClick={()=>setDview('sub')} sw={{ on: subOn, onChange: setSubOn }} count={subCount}/>
+              <Opener label="HTR subset qt limits" onClick={()=>setDview('qt')} count={qtCount}/>
+            </>}
+            {dview === 'sub' && <>
+            <div className="dsec-hd"><span>on</span><Switch on={subOn} onChange={setSubOn} label="HTR subset limits"/></div>
+            <div className={'subgrid' + (subOn ? '' : ' dimmed')}>
+              <div className="subrow hd">
+                <span>subset</span><span>all</span>
+                {SUB_E.map(e=>(<span key={e}>{e}e</span>))}
+              </div>
+              {SUB_ROWS.map(ks=>{ const n = ks[0];
+                const put = (k0, v) => setSubLim(o=>{ const q={...o};
+                  for(const m of ks){ const k = m + k0; if(v==null) delete q[k]; else q[k]=v; } return q; });
+                return (
+                <div className="subrow" key={n}>
+                  <span className="sname">{ks.join('/')}</span>
+                  <input type="number" min={4} max={A.SUB_MAX} value={subLim[n] ?? ''}
+                         onChange={ev=>put('', ev.target.value === '' ? null : +ev.target.value)}/>
+                  {SUB_E.map(e=>{
+                    const k = n + ',' + e + 'e';
+                    return (<input key={e} type="number" min={4} max={A.SUB_MAX}
+                      placeholder={String(subLim[n] ?? '')} value={subLim[k] ?? ''}
+                      onChange={ev=>put(',' + e + 'e', ev.target.value === '' ? null : +ev.target.value)}/>);
+                  })}
+                </div>); })}
+            </div></>}
+            {dview === 'qt' && <>
+            <div className="dsec-hd"><span>all</span>
+              <Seg small value={qtAll} onChange={v=>setQtSub(Object.fromEntries(QT_SUBS.map(n=>[n, v])))} options={QT_OPT}/></div>
+            <div className="qtgrid">
+              {QT_ROWS.map(ks=>(
+                <div className="qtsub" key={ks[0]}>
+                  <span className="sname">{ks.map(k=>QT_NAME[k] || k).join('/')}<span className="qtmin">min {qtMin(ks[0])}</span></span>
+                  <Seg small value={qtSub[ks[0]]} onChange={v=>setQtSub(o=>{ const q={...o}; for(const k of ks) q[k]=v; return q; })} options={QT_OPT}/>
+                </div>))}
+            </div></>}
+          </div>
+        </div>
+      </div>)}
+
+      {openDrD && (
+      <div className="modal-bg" onClick={()=>setOpenDrD(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>DR details</span>
+            <button type="button" className="ghost" onClick={()=>{ setSubOn(true); if(A) setSubLim({...A.SUB_DEF});
+              setBrkOn(false); setBrkT(BRK_DEF); setSpanOn(false); setSpan(1); }}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenDrD(false)}>&times;</button>
+          </div>
+          <div className="modal-body pref det">
+            <section>
+              <div className="dsec-hd"><h3 className="chk-l">HTR subset limits<Help k="sub" name="HTR subset limits"/></h3><Switch on={subOn} onChange={setSubOn} label="HTR subset limits"/></div>
+              <div className={'prow' + (subOn ? '' : ' dis')}><span className="cnt-s">{subCount}</span>
+                <button type="button" className="ghost" onClick={()=>{ setOpenDrD(false); setQtFam('dr'); setDview('sub'); setOpenSub(true); }}>
+                  Edit the limits</button></div>
+            </section>
+            <section>
+              <div className="dsec-hd"><h3 className="chk-l">DR-breaking<Help k="brk" name="DR-breaking"/></h3><Switch on={brkOn} onChange={setBrkOn} label="DR-breaking"/></div>
+              <div>
+                <BrkOpts t={brkT} setT={setBrkT} off={!brkOn}/>
+              </div>
+            </section>
+            <section>
+              <div className="dsec-hd"><h3 className="chk-l">From one RZP<Help k="span" name="From one RZP"/></h3><Switch on={spanOn} onChange={setSpanOn} label="From one RZP"/></div>
+              <div className={spanOn ? '' : 'dis'}>
+                <Seg value={span} onChange={setSpan} options={[0, 1, 2, 3].map(n => [n, 'shortest +' + n])}/>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>)}
+
+      {openPre && (
+      <div className="modal-bg" onClick={()=>setOpenPre(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>Presets</span>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenPre(false)}>&times;</button>
+          </div>
+          <div className="modal-body pref">
+            <div className="prow"><input type="text" className="pin wide" value={preName} placeholder="name"
+                     aria-label="Preset name" onChange={e=>setPreName(e.target.value)}/>
+              <button type="button" className="ghost" disabled={!preName.trim()}
+                      onClick={()=>{ savePresets({ ...presets, [preName.trim()]: snapNow() }); setPreName(''); }}>
+                Save the current settings</button></div>
+            {Object.keys(presets).length === 0 && <p className="stat">No presets yet.</p>}
+            {Object.keys(presets).sort().map(n => (
+              <div className="prow" key={n}><span>{n}</span>
+                <span className="pre-bt">
+                  <button type="button" className="ghost" onClick={()=>{ loadSnap(presets[n]); setOpenPre(false); }}>Load</button>
+                  <button type="button" className="ghost" onClick={()=>{ savePresets({ ...presets, [n]: snapNow() }); }}>Overwrite</button>
+                  <button type="button" className="ghost" onClick={()=>{ const p = { ...presets }; delete p[n]; savePresets(p); }}>Delete</button>
+                </span></div>))}
+          </div>
+        </div>
+      </div>)}
+
+      {openSpan && (
+      <div className="modal-bg" onClick={()=>setOpenSpan(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>From one {openSpan === 'xs' ? 'RZP-Xs' : 'RZP'} ({({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[openSpan]})</span>
+            <button type="button" className="ghost" onClick={()=>spanSet(openSpan, { on: false, n: 1 })}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenSpan(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <div className="dsec-hd"><span>on</span><Switch on={spanGet(openSpan).on} onChange={v=>spanSet(openSpan, { on: v })} label="From one RZP"/></div>
+            <div className={spanGet(openSpan).on ? '' : 'dis'}>
+              <Seg value={spanGet(openSpan).n} onChange={v=>spanSet(openSpan, { n: v })} options={[0, 1, 2, 3].map(n => [n, 'shortest +' + n])}/>
+            </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openBrk && (
+      <div className="modal-bg" onClick={()=>setOpenBrk(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>DR-breaking</span>
+            <button type="button" className="ghost" onClick={()=>{ setBrkOn(true); setBrkT(BRK_DEF); }}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenBrk(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <div className="dsec-hd"><span>on</span><Switch on={brkOn} onChange={setBrkOn} label="DR-breaking"/></div>
+            <div>
+              <BrkOpts t={brkT} setT={setBrkT} off={!brkOn}/>
+            </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openEF && (
+      <div className="modal-bg" onClick={()=>setOpenEF(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>EO-free triggers</span>
+            <button type="button" className="ghost" onClick={()=>setEfTrg(EF.map(()=>true))}>All</button>
+            <button type="button" className="ghost" onClick={()=>setEfTrg(EF_DEF())}>Default</button>
+            <button type="button" className="ghost" onClick={()=>setEfTrg(EF.map(()=>false))}>None</button>
+            <button type="button" className="ghost" onClick={()=>{
+              const txt = EF.map((r,i)=> efTrg[i]
+                ? r.t.join(', ')+'\t'+r.rzp+'\t'+r.fb+' / '+r.rl : null)
+                .filter(Boolean).join('\n');
+              try{ copyText(txt); }catch(e){}
+            }}>Copy</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenEF(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <pre style={{marginBottom:'.8rem'}}>{EF.map((r,i)=> efTrg[i]
+              ? r.t.join(', ').padEnd(22)+('DR-'+r.rzp).padEnd(18)+r.fb+' / '+r.rl : null)
+              .filter(Boolean).join('\n') || '(none enabled)'}</pre>
+            <div className="trg">
+              {EF.map((r,i)=>(
+                <button type="button" key={i} className={'chip'+(efTrg[i]?' on':'')} aria-pressed={!!efTrg[i]}
+                      onClick={()=>{const a=[...efTrg];a[i]=!a[i];setEfTrg(a);}}>
+                  <span className="mv">{r.t[0]}</span>
+                  <span className="k">{r.rzp}</span>
+                </button>))}
+            </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openWaT && (
+      <div className="modal-bg" onClick={()=>setOpenWaT(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>wrong-axis triggers</span>
+            <button type="button" className="ghost" onClick={()=>setWaTrg(WAG.map(()=>true))}>All</button>
+            <button type="button" className="ghost" onClick={()=>setWaTrg(WAG.map(()=>false))}>None</button>
+            <button type="button" className="ghost" onClick={()=>setWaTrg(WAG.map(()=>true))}>Default</button>
+            <button type="button" className="ghost" onClick={()=>{
+              const txt = WAG.map((g,i)=> waTrg[i] ? g.t+'\t'+g.rzp : null).filter(Boolean).join('\n');
+              try{ copyText(txt); setCopied(true);
+                   setTimeout(()=>setCopied(false),1200); }catch(e){}
+            }}>{copied ? 'Copied' : 'Copy'}</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenWaT(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <pre style={{marginBottom:'.8rem'}}>{
+              WAG.map((g,i)=> waTrg[i] ? g.t.padEnd(14)+g.rzp : null)
+                 .filter(Boolean).join('\n') || '(none enabled)'}</pre>
+            <div className="trg">
+              {WAG.map((g,i)=>(
+                <button type="button" key={i} className={'chip'+(waTrg[i]?' on':'')} aria-pressed={!!waTrg[i]}
+                      onClick={()=>{const a=[...waTrg];a[i]=!a[i];setWaTrg(a);}}>
+                  <span className="mv">{g.t}</span><span className="k">{g.rzp}</span>
+                </button>))}
+            </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openTrg && (
+      <div className="modal-bg" onClick={()=>setOpenTrg(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>{tD.name}</span>
+            <button type="button" className="ghost" onClick={()=>tD.set(TRG.map(()=>true))}>All</button>
+            <button type="button" className="ghost" onClick={()=>tD.set(TRG.map(()=>false))}>None</button>
+            <button type="button" className="ghost" onClick={()=>tD.set(TRG_DEF())}>Default</button>
+            <button type="button" className="ghost" onClick={()=>{
+              const txt = TRG.map((t,i)=> tD.trg[i] ? t+'\t'+TRGDRM[i] : null)
+                .filter(Boolean).join('\n');
+              try{ copyText(txt); setCopied(true);
+                   setTimeout(()=>setCopied(false),1200); }catch(e){}
+            }}>{copied ? 'Copied' : 'Copy'}</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenTrg(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <pre style={{marginBottom:'.8rem'}}>{
+              TRG.map((t,i)=> tD.trg[i] ? t.padEnd(14)+TRGDRM[i] : null)
+                 .filter(Boolean).join('\n') || '(none enabled)'}</pre>
+            <div className="trg">
+              {TRG.map((t,i)=>(
+                <button type="button" key={i} className={'chip'+(tD.trg[i]?' on':'')} aria-pressed={!!tD.trg[i]}
+                      disabled={tD.ps && !PS_CLS.includes(TRGDRM[i])}
+                      onClick={()=>{const a=[...tD.trg];a[i]=!a[i];tD.set(a);}}>
+                  <span className="mv">{t}</span><span className="k">{TRGDRM[i]}</span>
+                </button>))}
+            </div>
+          </div>
+        </div>
+      </div>)}
+    </div>
+  );
+}

@@ -48,6 +48,17 @@ The (?) buttons next to some settings explain them in more detail.
 - The pseudo DR finish is the best one found within a time limit, so it is not always optimal.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
+## Source and build
+
+The source is `src/DRfinderPlus.jsx` (one React component; the search engine runs in a Web Worker made from the same file). `app.js` is built from it:
+
+```
+npm install
+npm run build
+```
+
+Only whitespace is minified: the Worker is made from the source text of some functions, so their names must stay as they are.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
