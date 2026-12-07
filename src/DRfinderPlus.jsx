@@ -3948,6 +3948,45 @@ const WA_GROUP_OF = (() => {
 //    exactly when T, put on the solved cube the same way, leaves it solved.
 // These are read from small caches instead of composing the scramble each time.
 const TRIG_CLS = new Map(), TRIG_EO = new Map();
+// ---- ARM + pairs: whether an RZP is worth switching (NISS) ----------------------------
+// For DR axis d and EO axis x, with t the third axis (definitions as in the "ARM/Pairs
+// average optimals" sheet; the counts over every corner orientation and E-slice placement
+// match the sheet exactly):
+//   ARM c: corners whose d-coloured sticker is on a t face; ARM e: d-slice edges sitting
+//   in the t slice (for UD DR with EO on FB: E edges in the M slice).
+//   pairs: a d-slice edge in a d layer next to a misoriented corner whose d-coloured
+//   sticker is on the corner's other side face (the face it does not share with the edge).
+const EDGE_NAMES = ['UF','UB','UL','UR','DF','DB','DL','DR','FL','FR','BL','BR'];
+const CORNER_NAMES = ['UFR','UFL','UBL','UBR','DFR','DFL','DBL','DBR'];
+const LET_AX = { U:0, D:0, R:1, L:1, F:2, B:2 };
+const EDGE_ADJ = EDGE_NAMES.map(e => CORNER_NAMES.map((c, k) => [...e].every(ch => c.includes(ch)) ? k : -1).filter(k => k >= 0));
+function armPairs(s, d, x){
+  const t = 3 - d - x, a = C.arm(s, d, t);
+  let p = 0;
+  for(let q = 0; q < 12; q++){
+    const ax = [...EDGE_NAMES[q]].map(ch => LET_AX[ch]);
+    if(!ax.includes(d) || !C.IN_SLICE[d][s.ep[q]]) continue;       // a d-slice edge in a d layer
+    const side = ax.find(v => v !== d);
+    for(const k of EDGE_ADJ[q]){
+      const j = (C.IDX[d][s.cp[k]] + s.co[k]) % 3, f = C.SLOT_AXES[k][j];
+      if(f !== d && f !== side) p++;
+    }
+  }
+  return { c: a.c, e: a.e, p };
+}
+// Switch rules by DR class (blog.uesyuu.com, "ARM+Pairs"): at least `all` pairs always
+// switch; with fewer pairs, only the listed ARM (c then e) switch; otherwise never.
+const ARM_RULES = {
+  '4c4e': { all: 3, by: { 2: ['10','11','20','21','31','32','42'], 1: ['21'], 0: ['42'] } },
+  '4c2e': { all: 2, by: { 1: ['10','11','21','31','41'] } },
+  '7c8e': { all: 5, by: { 4: ['21','31','43'] } },
+};
+function armSwitchOK(cls, r){
+  const R = ARM_RULES[cls];
+  if(!R) return true;                        // no rule for this class: not cut
+  if(r.p >= R.all) return true;
+  return (R.by[r.p] || []).includes('' + r.c + r.e);
+}
 function trigClass(T, side, a){
   const k = a + '|' + side + '|' + T.join(' ');
   let v = TRIG_CLS.get(k);
@@ -4096,7 +4135,7 @@ function stages(nm, im, drAxis, trg, X0, waTrg){
 }
 
 const LIMITS = { eo:4, rzp:5, dr:11, waEo:2, waRzp:3,
-                        nissEO:true, rzpBefore:true, rzpDuring:false, triggers:null,
+                        nissEO:true, rzpBefore:true, rzpDuring:false, triggers:null, armSw:false,
                         pairEO:false, pairEOMax:4, useRZP:true,
                         eoFree:false, efEom:2, efRzp:3, efTrg:null,
                         edh:true, wrongAxis:true };
@@ -4284,6 +4323,20 @@ function route(nm, im, drAxis, lim, X0){
       // trigger alone (see trigClass / trigKeepsEO)
       const okEO = trigKeepsEO((c2.side ? v.im : v.nm).slice(-c2.len), c2.side, x);
       if(!okEO) continue;
+      // ARM + pairs: an RZP finished on one side and turned into the DR on the other is a
+      // switch; keep it only when the state on the new side passes the rule of its class
+      if(L.armSw){
+        const dn = mp[0] - ep[0], di = mp[1] - ep[1];
+        const rzSide = dn && di ? null : dn ? 0 : di ? 1
+                     : (ep[0] && !ep[1]) ? 0 : (ep[1] && !ep[0]) ? 1 : null;
+        const drSide = c2.side ? 1 : 0;
+        if(rzSide !== null && rzSide !== drSide){
+          const sN = S.compose(S.invert(C.applySeq(C.initState(), v.im.slice(0, mp[1]))),
+                               C.applySeq(X0, v.nm.slice(0, mp[0])));
+          const sw = drSide ? S.invert(sN) : sN;
+          if(!armSwitchOK(c2.cls, armPairs(sw, drAxis, x))) continue;
+        }
+      }
       const better = !best || e2 < best.eo || (e2 === best.eo && (mt < best.mid
                    || (mt === best.mid && x > best.eoAxis)));
       if(better) best = { kind:'EO->RZP', eoAxis:x, eo:e2, eoPos:ep, mid:mt, midPos:mp,
@@ -6449,7 +6502,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={armPairs,armSwitchOK,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -6747,6 +6800,11 @@ const CSS = `
   .sw.on{background:var(--txt)}
   .sw.on span{transform:translateX(13px);background:var(--bg)}
   .dim-t{opacity:.4}
+  .arm-t{border-collapse:collapse;margin:.6rem 0 .4rem;font-size:.9em}
+  .arm-t th,.arm-t td{padding:.25rem .6rem;border-bottom:1px solid var(--line, rgba(128,128,128,.25));text-align:left;vertical-align:top}
+  .arm-t th{color:var(--mut);font-weight:500}
+  .arm-t.dimmed{opacity:.45}
+  .modal-body .note{color:var(--mut);font-size:.85em;margin:.2rem 0 0}
   .chk-l{display:inline-flex;align-items:center;gap:.45rem}
   .stg-q,.br-q{display:inline-flex;align-items:center;margin:0 .4rem}
   .stg-hd .stg-q{margin-right:auto}
@@ -7080,6 +7138,7 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
+  armSw: ['Keep a switch (the RZP on one side, the trigger and DR on the other) only when the state after the switch passes the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch.'],
   eoDet: ['F B-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
   rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
@@ -7586,6 +7645,8 @@ export default function DRFinderPlus(){
   const [waEo,setWaEo]=useState(2),   [waRzp,setWaRzp]=useState(3);
   const [nissEO,setNissEO]=useState(true);
   const [rzpBefore,setRzpBefore]=useState(true), [rzpDuring,setRzpDuring]=useState(false);
+  // RZP details: cut the switches (NISS from the RZP to the DR) that fail the ARM + pairs rule
+  const [armSw,setArmSw]=useState(false), [openRzpD,setOpenRzpD]=useState(false);
   // default trigger set: every group up to and including 'R U2 F2 R'
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
@@ -7793,6 +7854,7 @@ export default function DRFinderPlus(){
   const SV = {
     eoMax:[eoMax,setEoMax], rzpMax:[rzpMax,setRzpMax], drMax:[drMax,setDrMax], waEo:[waEo,setWaEo], waRzp:[waRzp,setWaRzp],
     nissEO:[nissEO,setNissEO], rzpBefore:[rzpBefore,setRzpBefore], rzpDuring:[rzpDuring,setRzpDuring], trg:[trg,setTrg],
+    armSw:[armSw,setArmSw],
     subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
     fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
@@ -8143,7 +8205,7 @@ export default function DRFinderPlus(){
   // the DR reading settings (as Best solutions reads them), for the from filter and the recon
   const drLimR = { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP,
+    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw,
     efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE };
   const FROM_OPTS = {
     DR: [['all','all'],['eo','EO'],['wa','wrong-axis EO'],['ef','EO-free']],
@@ -8154,7 +8216,7 @@ export default function DRFinderPlus(){
   // "from" reads every first step within its own (EO) settings: the RZP as set, then the
   // RZP opened up (any length, NISS, every trigger), then no RZP at all
   const ALLT = n => Array.from({ length: n }, () => true);
-  const drOpen = { ...drLimR, rzp: 20, rzpS: 20, stepR: false, waRzp: 20, waRzpS: 20, stepW: false,
+  const drOpen = { ...drLimR, armSw: false, rzp: 20, rzpS: 20, stepR: false, waRzp: 20, waRzpS: 20, stepW: false,
                    efRzp: 20, efRzpS: 20, stepF: false, rzpBefore: true, rzpDuring: true,
                    triggers: ALLT(TRG.length), waTrg: ALLT(3), efTrg: ALLT(EF.length) };
   const drTries = [drLimR, drOpen, { ...drOpen, useRZP: false }];
@@ -8207,7 +8269,7 @@ export default function DRFinderPlus(){
       loose: fromNow !== 'all' && !rzpNow ? kindsOf({ dr: drTries, xs: xsTries, ps: psTries, zc: zcTries }) : null,
       strict: rzpNow ? kindsOf({ dr: [drLimR], xs: [xsSet], ps: [psSet], zc: [zcSet] }) : null };
   }, [fromNow, rzpNow, ltab, A, res, raw, resScr, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp,
-      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg,
+      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg, armSw,
       pairEO, pairEOMax, useRZP, efEom, efRzp, efTrg, subLimE, xsKey, zcKey, JSON.stringify(psSet)]);
   const kindsAt = x => { if(!fromKinds) return null;
     return (fromKinds.strict || fromKinds.loose).get(x.goal + '|' + A.fmt(x)) || new Set(); };
@@ -8349,13 +8411,13 @@ export default function DRFinderPlus(){
     try{
       return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
                                      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-                                     nissEO, rzpBefore, rzpDuring, triggers:trg,
+                                     nissEO, rzpBefore, rzpDuring, triggers:trg, armSw,
                                      pairEO, pairEOMax, useRZP, eoFree,
                                      efEom, efRzp, efTrg, subLim:subLimE,
                                      edh, wrongAxis, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
     }catch(e){ return []; }
   }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-      nissEO, rzpBefore, rzpDuring, trg,
+      nissEO, rzpBefore, rzpDuring, trg, armSw,
       pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
   // shown, since the finish search is bounded by it and a +1 list would not be complete
@@ -8593,6 +8655,7 @@ export default function DRFinderPlus(){
                 <Check on={rzpBefore} onChange={setRzpBefore}>NISS before step</Check>
                 <Check on={rzpDuring} onChange={setRzpDuring}>NISS during step</Check>
                 <Opener label="Triggers" count={trg.filter(Boolean).length+'/'+trg.length} onClick={()=>setOpenTrg('dr')}/>
+                <Opener label="Details" count={armSw ? <span className="cnt-s">ARM + pairs</span> : 'default'} onClick={()=>setOpenRzpD(true)}/>
               </div>
             </Stage>
           </Branch>
@@ -8992,6 +9055,34 @@ export default function DRFinderPlus(){
             <Check on={eoD.pair} onChange={eoD.setPair} help="eoDet">F B-type EO</Check>
             {eoD.pair && <Slider label="Max moves" value={eoD.pairMax} max={5}
                                color="var(--eo)" onChange={eoD.setPairMax}/>}
+          </div>
+        </div>
+      </div>)}
+
+      {openRzpD && (
+      <div className="modal-bg" onClick={()=>setOpenRzpD(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>RZP details</span>
+            <button type="button" className="ghost" onClick={()=>setArmSw(false)}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenRzpD(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
+            <table className={'arm-t' + (armSw ? '' : ' dimmed')}>
+              <thead><tr><th>class</th><th>pairs</th><th>switch</th></tr></thead>
+              <tbody>
+                <tr><td rowSpan={4}>4c4e</td><td>3+</td><td>always</td></tr>
+                <tr><td>2</td><td>10 11 20 21 31 32 42</td></tr>
+                <tr><td>1</td><td>21</td></tr>
+                <tr><td>0</td><td>42</td></tr>
+                <tr><td rowSpan={2}>4c2e</td><td>2+</td><td>always</td></tr>
+                <tr><td>1</td><td>10 11 21 31 41</td></tr>
+                <tr><td rowSpan={2}>7c8e</td><td>5+</td><td>always</td></tr>
+                <tr><td>4</td><td>21 31 43</td></tr>
+              </tbody>
+            </table>
+            <p className="note">Numbers are the ARM (corners, edges) after the switch. Other pair counts never switch; other classes are not cut.</p>
           </div>
         </div>
       </div>)}
