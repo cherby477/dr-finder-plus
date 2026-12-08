@@ -6555,7 +6555,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={armPairs,armSwitchOK,sub7Of,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -6856,7 +6856,11 @@ const CSS = `
   .arm-t{border-collapse:collapse;margin:.6rem 0 .4rem;font-size:.9em}
   .arm-t th,.arm-t td{padding:.25rem .6rem;border-bottom:1px solid var(--line, rgba(128,128,128,.25));text-align:left;vertical-align:top}
   .arm-t th{color:var(--mut);font-weight:500}
-  .arm-t.dimmed{opacity:.45}
+  .arm-t.dimmed,.dimmed{opacity:.45}
+  .arm-h{margin:1rem 0 .5rem;font-size:.95em}
+  .arm-c{display:inline-block;margin:0 .7rem .15rem 0;white-space:nowrap}
+  .arm-c i{font-style:normal;color:var(--mut);font-size:.9em}
+  .arm-t td:first-child{width:3rem}
   .modal-body .note{color:var(--mut);font-size:.85em;margin:.2rem 0 0}
   .chk-l{display:inline-flex;align-items:center;gap:.45rem}
   .stg-q,.br-q{display:inline-flex;align-items:center;margin:0 .4rem}
@@ -7191,7 +7195,7 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
-  armPct: ['Switch only when the chance of a DR in 6 moves or fewer after the switch is at least this much. The chance is computed for the DR class, the ARM and the pairs, over every corner orientation and E-slice placement. 30% is close to the table.'],
+  armPct: ['Switch only when the chance of a DR in 6 moves or fewer after the switch is at least this much. The chance is computed for the DR class, the ARM (AR-XcYe) and the pairs, over every corner orientation and E-slice placement. 30% is close to the table.'],
   armSw: ['Keep a switch (the RZP on one side, the trigger and DR on the other) only when the state after the switch passes the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch.'],
   eoDet: ['F B-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
@@ -7702,6 +7706,7 @@ export default function DRFinderPlus(){
   // RZP details: cut the switches (NISS from the RZP to the DR) that fail the ARM + pairs rule
   const [armSw,setArmSw]=useState(false), [openRzpD,setOpenRzpD]=useState(false);
   const [armMode,setArmMode]=useState('sub7'), [armPct,setArmPct]=useState(30);
+  const [armCls,setArmCls]=useState('4c4e');      // the class whose switch rule the dialog shows
   // default trigger set: every group up to and including 'R U2 F2 R'
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
@@ -9132,20 +9137,36 @@ export default function DRFinderPlus(){
                        value={armPct} onChange={e=>setArmPct(+e.target.value)}/>
                 <span className="zval">{armPct}%</span>
               </span></div>
-            <table className={'arm-t' + (armSw && armMode === 'table' ? '' : ' dimmed')}>
-              <thead><tr><th>class</th><th>pairs</th><th>switch</th></tr></thead>
-              <tbody>
-                <tr><td rowSpan={4}>4c4e</td><td>3+</td><td>always</td></tr>
-                <tr><td>2</td><td>10 11 20 21 31 32 42</td></tr>
-                <tr><td>1</td><td>21</td></tr>
-                <tr><td>0</td><td>42</td></tr>
-                <tr><td rowSpan={2}>4c2e</td><td>2+</td><td>always</td></tr>
-                <tr><td>1</td><td>10 11 21 31 41</td></tr>
-                <tr><td rowSpan={2}>7c8e</td><td>5+</td><td>always</td></tr>
-                <tr><td>4</td><td>21 31 43</td></tr>
-              </tbody>
-            </table>
-            <p className="note">The table: numbers are the ARM (corners, edges) after the switch; other pair counts never switch, and other classes are not cut. The sub-7 rate is used for every class.</p>
+            {(() => {
+              // the classes of the selected DR triggers, in the order of the trigger list
+              const classes = [...new Set(TRGDRM.filter((c, i) => trg[i]))];
+              const cls = classes.includes(armCls) ? armCls : classes[0];
+              const arName = k => 'AR-' + k[0] + 'c' + k[1] + 'e';
+              // every (ARM, pairs) of this class that can occur, with its sub-7 rate
+              const cells = A ? [...A.SUB7].filter(([k]) => k.startsWith(cls + '|'))
+                .map(([k, v]) => { const [, arm, pr] = k.split('|'); return { arm, p: +pr, v }; }) : [];
+              const pairs = [...new Set(cells.map(c => c.p))].sort((x, y) => y - x);
+              const passes = c => armMode === 'sub7' ? c.v >= armPct
+                : (() => { const R = A && A.ARM_RULES[cls]; if(!R) return true;
+                           return c.p >= R.all || (R.by[c.p] || []).includes(c.arm); })();
+              return (<div className={armSw ? '' : 'dimmed'}>
+                <h3 className="arm-h">Switch rule {armMode === 'sub7' ? 'at sub-7 \u2265 ' + armPct + '%' : 'by the table'}</h3>
+                {classes.length > 1 && <Seg small raw value={cls} onChange={setArmCls}
+                                            options={classes.map(c => [c, 'DR-' + c])}/>}
+                <table className="arm-t">
+                  <thead><tr><th>pairs</th><th>switch</th><th>do not switch</th></tr></thead>
+                  <tbody>{pairs.map(pr => {
+                    const row = cells.filter(c => c.p === pr).sort((x, y) => y.v - x.v);
+                    const yes = row.filter(passes), no = row.filter(c => !passes(c));
+                    const list = l => l.map(c => <span className="arm-c" key={c.arm}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></span>);
+                    return (<tr key={pr}><td>{pr}</td>
+                      <td>{!no.length ? <b>always</b> : !yes.length ? <b>never</b> : list(yes)}</td>
+                      <td>{no.length && yes.length ? list(no) : ''}</td></tr>);
+                  })}</tbody>
+                </table>
+                <p className="note">DR-{cls} after the switch. AR-XcYe: X corners whose DR-colour sticker faces the third axis, Y DR-slice edges in the third axis's slice. % is the chance of a DR in 6 moves or fewer.{armMode === 'table' && !(A && A.ARM_RULES[cls]) ? ' The table has no rule for this class, so it is not cut.' : ''}</p>
+              </div>);
+            })()}
           </div>
         </div>
       </div>)}
