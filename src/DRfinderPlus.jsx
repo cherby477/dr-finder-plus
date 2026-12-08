@@ -7235,6 +7235,50 @@ const HELP = {
   ax: ['DR moves into HTR, then the DR moves of another axis.', "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
   h2: ['Two slices on two axes, one or two moves, the two slices back.', "R' L U' D // DR-2s\nR // HTR-2s\nU D' R L' // finish"],
 };
+// the same notes in Japanese (Settings > Display > (?) language); the examples stay as they are
+const HELP_JA = {
+  eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数で、DR・pseudo DR・DR-0cXe で共通です。',
+  nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
+  armPct: 'スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。確率は DR クラス・ARM（AR-XcYe）・pairs の組ごとに、コーナーの向きと E 列のエッジの置き方のすべての状態から求めたものです。30% が記事の表に近い基準です。',
+  armSw: 'スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。',
+  eoDet: 'F B 型の EO: 向かい合う面の1/4回転2つ（F B）で終わる EO。手数の上限を別に持ちます。',
+  rzp: 'EO の終わりからトリガーまで。whole solution は RZP の終わりまでの解全体の手数、per step は RZP だけの手数を制限します。',
+  rzpBefore: 'EO が終わった側と反対の側から RZP を始めてよいことにします。',
+  during: 'この段階の手を normal 側と inverse 側に分けてよいことにします。',
+  wa: 'DR と別の軸の EO（wrong-axis EO）から始め、wrong-axis のトリガー（R、R U L、R U R）で DR にします。',
+  ef: 'EOM（どの軸の EO も揃っていないエッジの状態）から始め、RZP の最後の EO-free トリガーで EO と DR を同時に作ります。',
+  eom: 'EOM（選んだ EO-free トリガーで仕上げられる EO-XsYd）までの手数。',
+  dr: 'DR の解全体の手数の上限。Details に HTR subset limits、DR-breaking、From one RZP があります。',
+  fin: 'Max moves: Best solutions に出す解全体の最大手数（DR類で共通）。qt limits: 仕上げで使ってよい1/4回転の数を HTR subset ごとに決めます（min qt はその subset の最少）。',
+  sub: 'DR の HTR subset ごとの手数の上限。解全体の手数がその subset の上限以内の DR だけを残します。',
+  brk: '途中で DR を崩す仕上げも試します。DR の手だけの仕上げより短いときだけ使います。',
+  span: '同じ RZP から見つかる DR のうち、そこからの最短の DR + n 手までだけを残します。',
+  seo: 'Slice EO から始め、RZP-Xs とトリガーで DR-Xs にします（EO → RZP → DR と同じ形）。',
+  seoNiss: 'Slice EO で両側の手を使ってよいことにします。',
+  rzpXs: 'Slice EO の終わりから DR-Xs のトリガーまで。',
+  co: 'DR-Xs を CO first で読みます。手順からスライスを消すと、残りがコーナーの向きを揃える手順（CO）になります。Max moves はその CO の両側の合計の手数です。',
+  coNiss: 'CO の手が両側にあってよいことにします。',
+  drxs: 'DR-1s / 2s / 3s: コーナーは DR で、エッジが DR からスライス1〜3つ分ずれた状態。',
+  fix: 'スライスごとに、セットアップの手とスライス（R L\'）で本当の DR にします。手数で制限するか、最短の slice fix からの差で制限します。',
+  perSide: '最短を normal 側と inverse 側で別々に数えます。',
+  sh: 'ある軸の EO で、4本のエッジをスライスに入れると別の軸の EO になるもの（EO-Shifting）。',
+  zc: 'DR-0cXe: コーナーは DR で、エッジは DR でない状態。DR から R U2 D2 L のような手順と DR の手で作れます。',
+  zcDr: 'DR-0cXe から本当の DR までの手数。',
+  eo0: 'EO-0s8d: 1つのスライスの4本が good で、残りの8本が bad の状態。pseudo DR は EO か EO-0s8d を持ちます。',
+  ps: 'pseudo DR: コーナーの色と層が別の軸にある DR。層の手（R L U D 型）4手以内で DR になります。',
+  from: 'この種類の EO から読める行だけを出します。その EO の設定の範囲で読み、RZP の設定は使いません。',
+  fromRzp: 'RZP の設定の範囲の RZP を通って読める行だけを出します。',
+  empty: '0手の段階に書く文字。',
+  htrLine: '仕上げを HTR までと、その後の2行に分けて書きます。',
+  zeroF: 'EO-free の RZP のラベルで、0 の数も書きます。',
+  cf: 'color: コーナーが揃っている色の軸。face: その色が向いている面の軸。NISS で入れ替わります。',
+  fixName: 'slice fix の行の先頭に「slice fix」と書きます。',
+  h1: '向かい合う側面の1/4回転2つ、半回転、同じ2つを戻す形。',
+  ax: 'DR の手で HTR に入り、そこから別の軸の DR の手で仕上げる形。',
+  h2: '2つの軸のスライス2つ、1〜2手、スライス2つを戻す形。',
+};
+// (?) on or off, and its language: set from the settings on every render, like NAMES
+let HELP_CFG = { on: true, lang: 'en' };
 // The note opens on a click and closes on a second click, a click anywhere else, scrolling
 // or Escape.  It has fixed coordinates, so a dialog's scrolling box does not clip it.
 function Help({ k, name }){
@@ -7251,14 +7295,15 @@ function Help({ k, name }){
     return () => { window.removeEventListener('scroll', off, true); window.removeEventListener('resize', off);
       document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); }; }, [tip]);
   const id = 'tip-' + k;
-  if(!h) return null;
+  if(!h || !HELP_CFG.on) return null;
+  const txt = HELP_CFG.lang === 'ja' && HELP_JA[k] ? HELP_JA[k] : h[0];
   return (<>
     <button type="button" ref={btn} className={'qm' + (tip ? ' on' : '')} aria-label={'About ' + (name || k)}
             aria-describedby={tip ? id : undefined} aria-expanded={!!tip}
             onClick={e=>{ e.stopPropagation(); e.preventDefault(); if(tip) setTip(null); else show(); }}>?</button>
     {tip && (
       <div id={id} role="tooltip" className={'tip' + (tip.below ? ' below' : '')} style={{ left: tip.x, top: tip.y }}>
-        <p>{nmT(h[0])}</p>{h[1] && <div className="tip-eg">{nmT(h[1])}</div>}
+        <p>{nmT(txt)}</p>{h[1] && <div className="tip-eg">{nmT(h[1])}</div>}
       </div>)}
   </>);
 }
@@ -7420,7 +7465,7 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 3;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
                    seoName:'Slice EO', seoOther:'', misName:'misoriented sEO', misOther:'',
                    drLabel:'bare', rzpOwn:true, rzpComma:false,
@@ -7779,6 +7824,7 @@ export default function DRFinderPlus(){
   // the family names chosen in Settings, for nmT (set on every render, before the children)
   NAMES = { xs: NAME_OPTS.xs.includes(pref.nameXs) ? pref.nameXs : 'DR-Xs',
             ps: NAME_OPTS.ps.includes(pref.namePs) ? pref.namePs : 'pseudo DR' };
+  HELP_CFG = { on: pref.helpOn !== false, lang: pref.helpLang === 'ja' ? 'ja' : 'en' };
   const setPref = patch => setPrefRaw(o => { const n = { ...o, ...patch };
     try{ localStorage.setItem('drfp-settings', JSON.stringify(n)); }catch(e){} return n; });
   // the EO-free table comes from the engine; declare it before anything reads it
@@ -9043,6 +9089,10 @@ export default function DRFinderPlus(){
                 lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre>
 
             <h3>Display</h3>
+            <Check on={pref.helpOn !== false} onChange={v=>setPref({ helpOn: v })}>Show (?) notes</Check>
+            <div className={'prow' + (pref.helpOn !== false ? '' : ' dis')}><span>(?) language</span>
+              <Seg small raw value={pref.helpLang === 'ja' ? 'ja' : 'en'} onChange={v=>setPref({ helpLang: v })}
+                   options={[['en','English'],['ja','日本語']]}/></div>
             <div className="prow"><span>Theme</span>
               <Seg small inline value={pref.theme} onChange={v=>setPref({ theme: v })}
                    options={[['dark','dark'],['light','light']]}/></div>
