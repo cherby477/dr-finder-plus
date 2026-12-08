@@ -7716,7 +7716,7 @@ function Slider({ label, value, max, onChange, color, plus, min = 0, show }){
     cells.push(<span key={k} className={'c' + (k <= value ? ' f' : '') + (k % 5 === 0 && k < max ? ' k5' : '')}/>);
   return (
     <div style={{ '--c': color }}>
-      <div className="mtr-hd"><span className="mtr-v">{(() => { const t = show ? show(value) : plus ? '+' + value : value; return t === '\u221e' ? <span style={{ fontSize: '1.6em', lineHeight: 1, verticalAlign: '-0.12em' }}>{t}</span> : t; })()}</span></div>
+      <div className="mtr-hd"><span className="mtr-v">{(() => { const t = show ? show(value) : plus ? '+' + value : value; return t === '\u221e' ? <span style={{ fontSize: '1.6em', lineHeight: 0, verticalAlign: '-0.08em' }}>{t}</span> : t; })()}</span></div>
       <div ref={ref} className="mtr" role="slider" tabIndex={0} aria-label={label}
            aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
            aria-valuetext={show ? String(show(value)) : undefined}
