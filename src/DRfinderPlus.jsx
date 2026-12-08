@@ -429,6 +429,19 @@ function eoCoord(s,axis){ let r=0; for(let p=0;p<11;p++) r|=(s.eo[axis][p]<<p); 
 // ================= HTR labels =================
 const RHO_C = [ null, [4,0,3,7,5,1,2,6], [3,2,6,7,0,1,5,4] ];   // RL->UD (z),  FB->UD (x)
 const RHO_E = [ null, [9,11,3,7,8,10,2,6,0,4,1,5], [1,5,10,11,0,4,8,9,2,3,6,7] ];
+// The finish coordinates [cpi, uei, sei, lb] of compose(s, b) in the domino frame of axis
+// d - what finishCoords(toDomino(compose(s, b), d)) gives, without building the states.
+const DC_CP=new Int8Array(8), DC_EP=new Int8Array(12), DC_UE=new Int8Array(8), DC_SE=new Int8Array(4);
+function dominoCoordsOf(s, b, d){
+  const F=buildFinish();
+  if(d===0){ for(let i=0;i<8;i++) DC_CP[i]=s.cp[b.cp[i]]; for(let i=0;i<12;i++) DC_EP[i]=s.ep[b.ep[i]]; }
+  else { const rc=RHO_C[d], re=RHO_E[d];
+    for(let i=0;i<8;i++) DC_CP[rc[i]]=rc[s.cp[b.cp[i]]];
+    for(let i=0;i<12;i++) DC_EP[re[i]]=re[s.ep[b.ep[i]]]; }
+  for(let i=0;i<8;i++) DC_UE[i]=DC_EP[i]; for(let i=0;i<4;i++) DC_SE[i]=DC_EP[8+i]-8;
+  const cpi=H.permIndex(DC_CP), uei=H.permIndex(DC_UE), sei=rank4(DC_SE);
+  return [cpi, uei, sei, Math.max(F.pc[cpi*24+sei], F.pe[uei*24+sei])];
+}
 function toDomino(s, d){
   if(d===0) return {cp:Int8Array.from(s.cp), ep:Int8Array.from(s.ep)};
   const rc=RHO_C[d], re=RHO_E[d];
@@ -500,6 +513,17 @@ function buildFinish(){
 function idx4(i){ const av=[0,1,2,3], p=new Int8Array(4), f=[6,2,1,1];
   for(let k=0;k<4;k++){ const q=Math.floor(i/f[k]); i%=f[k]; p[k]=av[q]; av.splice(q,1); } return p; }
 function rank4(p){ let r=0; const f=[6,2,1,1]; for(let i=0;i<4;i++){ let c=0; for(let j=i+1;j<4;j++) if(p[j]<p[i]) c++; r+=c*f[i]; } return r; }
+// the index of the inverse of each 8-permutation and 4-permutation (inverse states' coordinates)
+let INV8=null, INV4=null;
+function buildInv(){
+  if(INV8) return;
+  INV8=new Uint16Array(40320); const q=new Int8Array(8);
+  for(let i=0;i<40320;i++){ const pp=H.indexPerm(i); for(let k=0;k<8;k++) q[pp[k]]=k; INV8[i]=H.permIndex(q); }
+  INV4=new Uint8Array(24); const all=[];
+  const gen=(a,u)=>{ if(a.length===4){ all.push(a.slice()); return; } for(let x=0;x<4;x++) if(!(u&(1<<x))){ a.push(x); gen(a,u|(1<<x)); a.pop(); } };
+  gen([],0);
+  for(const pp of all){ const inv=[0,0,0,0]; pp.forEach((x,k)=>inv[x]=k); INV4[rank4(pp)]=rank4(inv); }
+}
 
 function finishCoords(dom){
   const F=buildFinish();
@@ -724,15 +748,25 @@ function finishLB(dom){ buildFinish(); buildFX(); const [a,b,c]=fdCoords(dom); r
 function finWithin(z, r){ const [a,b,c]=fdCoords(z); return finH(a,b,c)<=r; }
 // optimal finish length in DR moves
 // qcap: the most quarter turns the finish may use (see qtOf)
+// What is known of each state's finish length, per quarter-turn cap: the length (>= 0) or,
+// after a search that found none, -(lower bound + 1).  The same DR states come up again
+// and again (other fixes, other rows, other twins), and most searches only show that
+// nothing fits under a bound, which the next search can start from.
+const FLC=new Map();
 function finishLen(dom, maxDepth=20, qcap=Infinity){
   const F=buildFinish(); buildFX();
   const QC=qcap<99; if(QC){ buildQL(); buildQD(); }
   const [a0,b0,c0]=fdCoords(dom);
+  let M=FLC.get(qcap); if(!M){ M=new Map(); FLC.set(qcap,M); }
+  if(M.size>3000000) M.clear();
+  const key=(a0*40320+b0)*24+c0, known=M.get(key);
+  let lbK=0;
+  if(known!==undefined){ if(known>=0) return known<=maxDepth?known:-1; lbK=-known-1; if(lbK>maxDepth) return -1; }
   const CP=F.CP, UE=F.UE, SE=F.SE, FC=F.FC, NM=DM.length;
   const BAD={}; BAD[68*128+85]=1; BAD[76*128+82]=1; BAD[66*128+70]=1;
   // after a U-face quarter turn a D-face one can pair with it and take back 2 from the rest
   const left=(q,lk)=>qcap-q+(lk>=0&&DUF[lk]===1&&DQ[lk]?2:0);
-  const d0=Math.max(finH(a0,b0,c0), QC?qdH(a0,b0,c0,qcap):0);
+  const d0=Math.max(finH(a0,b0,c0), QC?qdH(a0,b0,c0,qcap):0, lbK);
   for(let depth=d0; depth<=maxDepth; depth++){
     const dfs=(a,b,c,rem,lf,lk,q)=>{
       if(rem===0) return a===0&&b===0&&c===0&&q<=qcap;
@@ -744,8 +778,9 @@ function finishLen(dom, maxDepth=20, qcap=Infinity){
       }
       return false;
     };
-    if(dfs(a0,b0,c0,depth,0,-1,0)) return depth;
+    if(dfs(a0,b0,c0,depth,0,-1,0)){ M.set(key,depth); return depth; }
   }
+  M.set(key,-(Math.max(maxDepth,d0-1)+2));
   return -1;
 }
 // ========== optimal finish written through HTR (NISS allowed for the HTR step) ==========
@@ -835,10 +870,21 @@ function dinv(z){ const cp=new Int8Array(8), ep=new Int8Array(12);
 // from both ends.
 // Returns { nm, im, fin, htr } in the domino frame: nm normal-side HTR moves, im
 // inverse-side HTR moves (as written in parentheses), fin the half-turn finish.
+// The same DR state comes up for many candidates (other fixes, other twins, other rows):
+// its result is kept, keyed by the state, the finish length asked for and the qt cap.
+const HFC=new Map();
 function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
+  const [ka,kb,kc]=fdCoords(dom), hk=((ka*40320+kb)*24+kc)+'|'+fl+'|'+qcap;
+  if(HFC.has(hk)){ const r=HFC.get(hk); return r && { ...r, nm:r.nm.slice(), im:r.im.slice(), fin:r.fin.slice() }; }
+  if(HFC.size>200000) HFC.clear();
+  const r=htrFinish1(dom, fl, qcap);
+  HFC.set(hk, r);
+  return r && { ...r, nm:r.nm.slice(), im:r.im.slice(), fin:r.fin.slice() };
+}
+function htrFinish1(dom, fl, qcap){
   // every route is looked at (no cap on the routes or on one side's length), so the
   // shortest HTR among the optimal finishes is always found
-  maxA = Infinity; cap = Infinity;
+  const maxA = Infinity, cap = Infinity;
   // The total comes first: the finish is always an optimal DR finish (its length F from
   // the phase-2 solver).  Among the routes of that length, the HTR step (NISS allowed) is
   // the shortest, then a one-sided HTR beats a two-sided one.  A route a (normal), b
@@ -846,7 +892,7 @@ function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
   // and the optimal finish cut at its last quarter turn reaches k + hd = F: some k <= F
   // always works.  Every move on the way has to stay on an optimal finish, so the phase-2
   // bound prunes both sides.
-  const T=buildHTR(); buildFX();
+  const T=buildHTR(); buildFX(); buildInv();
   const QC=qcap<99; if(QC) buildQL();
   const FL=fl!=null&&fl>=0?fl:finishLen(dom, 20, qcap);
   if(FL<0) return null;
@@ -880,7 +926,10 @@ function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
       const recP=(a,b,c,p,lf,qa,la)=>{
         if(seen>cap*40) return;
         const need=k-p.length;
-        const v0=dinv(along(s,p)), [va,vb,vc]=fdCoords(v0);
+        // the inverse state's coordinates straight from the tables (no state is built);
+        // the state itself is only made where a route is complete
+        const va=INV8[a], vb=INV8[b], vc=INV4[c];
+        let v0=null; const V0=()=>v0||(v0=dinv(along(s,p)));
         if(CD[CLS[va]*NE+MUE[vb]]<=need){
           // q: the other side, from v = inv(w), exactly `need` moves to the HTR coset
           const recQ=(a2,b2,c2,q,lf2,qb,lb2)=>{
@@ -890,7 +939,7 @@ function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
             if(rem===0){ seen++;
               if(qa+qb>qcap) return;
               // swap=false: v = inv(Y);  swap=true: v = Y
-              const v=along(v0,q), y=swap?v:dinv(v), h=hdOf(y); if(h!==hNeed) return;
+              const v=along(V0(),q), y=swap?v:dinv(v), h=hdOf(y); if(h!==hNeed) return;
               const A=swap?q.slice():p.slice(), B=swap?p.slice():q.slice();
               const sc=(A.length&&B.length?1:0);
               if(!pick||sc<pick.sc) pick={sc,h,y,a:A,b:B}; return; }
@@ -941,7 +990,7 @@ function fromDomino(mvs, d){
   return mvs.map(m=>inv[m[0]]+m.slice(1));
 }
 
-return {compose,invert,rightMul,leftMulInv,combCoord,coCoord,eoMoveSet,drTable,eoTable,eoCoord,rzpTable,coMoveTable,cbMoveTable,toDomino,htrSubset,htrBadEdges,buildFinish,solveFinish,fromDomino,finishCoords,htrFinish,finishLen,finishLB,qtOf,qtLB,qtCap};
+return {dominoCoordsOf,compose,invert,rightMul,leftMulInv,combCoord,coCoord,eoMoveSet,drTable,eoTable,eoCoord,rzpTable,coMoveTable,cbMoveTable,toDomino,htrSubset,htrBadEdges,buildFinish,solveFinish,fromDomino,finishCoords,htrFinish,finishLen,finishLB,qtOf,qtLB,qtCap};
 })();
 
 const SL = (()=>{
@@ -3168,6 +3217,56 @@ function prThrottle(fn){
   return f => { const t = Date.now();
     if(f >= 1 || (f - last >= 0.002 && t - lt >= 60)){ last = f; lt = t; fn(f); } };
 }
+// The moves after an EOM start (see rootsFor), as an EO-free solution writes them: EOM,
+// then the RZP (EO moves of the EOM's axis, ending at most at position R counted from the
+// scramble), then DR moves, then the trigger (its last tail + 1 moves on one side).  So the
+// EOM axis's quarter turns come only in the trigger, the other off-axis quarter turns only
+// up to R or in the trigger.  Returns -1 (not allowed), 0 (allowed), 1 (allowed, and the
+// trigger starts here).  n: the moves after the start on this side, this one included;
+// tq: where the trigger started (-1: not yet).  noTrig: the trigger is on the other side.
+// After the RZP (no quarter turn off the DR axis allowed any more, the trigger not yet
+// begun) only DR moves come, then a trigger of at most T moves.  For each pair table of
+// the DR search: the fewest k DR moves to a pair within T of the DR, plus that distance -
+// a lower bound on what such a node still needs (the full-move bound says much less, as
+// the DR moves cannot change the corner twist or flip at all).
+const DPT = {};
+function drPhase(a, T){
+  const key = a + '|' + T;
+  if(DPT[key]) return DPT[key];
+  const p = prune(a, 'DR'), { eoT, coT, cbT } = tables(a);
+  const ks = []; for(let k = 0; k < NM; k++) if(AXIS[k] === a || AMT[k] === 2) ks.push(k);
+  const one = (sizeA, sizeB, tA, tB, src) => {
+    const N = sizeA * sizeB, d = new Uint8Array(N).fill(255);
+    for(let x = 0; x < N; x++) if(src[x] <= T) d[x] = src[x];
+    for(let L = 0, more = true; more && L < 40; L++){
+      more = false;
+      for(let x = 0; x < N; x++){
+        if(d[x] !== L) continue;
+        const A = (x / sizeB) | 0, B = x - A * sizeB;
+        for(const k of ks){ const y = tA[k][A] * sizeB + tB[k][B];
+          if(d[y] > L + 1){ d[y] = L + 1; more = true; } }
+      }
+      if(!more) for(let x = 0; x < N; x++) if(d[x] > L && d[x] !== 255){ more = true; break; }
+    }
+    return d;
+  };
+  const q1 = one(2048, 2187, eoT, coT, p.p1), q2 = one(2048, 495, eoT, cbT, p.p2), q3 = one(2187, 495, coT, cbT, p.p3);
+  return (DPT[key] = (e, c, b) => { const x = q1[e * 2187 + c], y = q2[e * 495 + b], z = q3[c * 495 + b];
+    return x > y ? (x > z ? x : z) : (y > z ? y : z); });
+}
+// A "lite" search (the DR steps of a DR-0cXe, which only need their moves): a hit's cube
+// state is not built unless a check needs it, and no HTR label is read.
+let HIT_NODE = true;
+// The same shape holds after an EO start (EO -> RZP -> DR moves -> trigger) and after a
+// wrong-axis EO start, whose DR-axis quarter turns are not allowed at all (hard).
+function efMove(tb, tq, n, k){
+  if(AMT[k] === 2) return 0;
+  if(tb.hard && AXIS[k] === tb.ax) return -1;
+  if(AXIS[k] === tb.a) return 0;
+  if(tq >= 0) return 0;
+  if(AXIS[k] !== tb.ax && tb.r + n <= tb.R) return 0;
+  return tb.noTrig ? -1 : 1;
+}
 function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
   const st0 = st;
   const pk = [0, 0];
@@ -3184,9 +3283,13 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
   const tb = ban !== null && typeof ban === 'object' ? ban : null;
   if(tb) ban = null;
   let tq = -1;
+  const dq = tb && tb.R < Infinity && p.kind === 'DR' ? drPhase(a, tb.tail + 1) : null;
   const dfs = (e, f, c, b, g, rem, lf, lax, used) => {
     if(rem === 0) return;
     if(tb && tq >= 0 && path.length - tq >= tb.tail) return;
+    // past the RZP: DR moves, then the trigger (or, with the trigger on the other side,
+    // nothing that can still make the DR)
+    if(dq && tq < 0 && tb.r + path.length >= tb.R){ if(tb.noTrig || dq(e, c, b) > rem) return; }
     if(h(e, c, b) > rem) return;
     if(gate && gate[g] > rem) return;
     if(eoD >= 0 && path.length > eoD && e !== 0 && f !== 0) return;
@@ -3199,6 +3302,8 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
       // turn, so no later one may appear.
       if(ban != null && AMT[k] !== 2
          && (Array.isArray(ban) ? ban.includes(AXIS[k]) : (ban >= 0 && AXIS[k] === ban))) continue;
+      const ts = tb ? efMove(tb, tq, path.length + 1, k) : 0;
+      if(ts < 0) continue;
       // Each axis is turned as one contiguous block: <X><Y> and then neither X nor Y
       // again, since such a move merges into the block that just ended.  `used` records
       // the faces already turned in the current block and resets when the axis changes.
@@ -3211,7 +3316,7 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
       // judging termination by emission alone would let its extensions through.
       let reached = false;
       if(h(ne, nc, nb) === 0 && atGoal(p, ne, nc, nb, nf)){
-        const node = C.applySeq(st0, path);
+        const node = HIT_NODE || p.want || p.kind !== 'DR' ? C.applySeq(st0, path) : null;
         const ok = !p.want || feClass(node, a) === p.want;
         if(ok){
           reached = true;
@@ -3228,7 +3333,7 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
       }
       if(pr && path.length <= 2) pk[path.length - 1] = k;
       const tq0 = tq;
-      if(tb && tq < 0 && AXIS[k] === tb.ax && AMT[k] !== 2) tq = path.length;
+      if(ts > 0) tq = path.length;
       if(!reached) dfs(ne, nf, nc, nb, ng, rem - 1, fc, AXIS[k],
             AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
       tq = tq0;
@@ -3255,8 +3360,17 @@ function scanFrom(st, a, p, maxLen, onHit, gate, eoG, seed, ban){
   const g0 = gate ? cpIndex(st.cp) : 0;
   const eoD = eoG ? eoG.lim + EO_SLACK - (eoG.off || 0) : -1;
   const path = [];
+  // a tail ban ({ ax, tail }) as in scanSide: ax's quarter turns only in the last moves
+  const tb = ban !== null && typeof ban === 'object' && !Array.isArray(ban) ? ban : null;
+  if(tb) ban = null;
+  let tq = -1;
+  const dq = tb && tb.R < Infinity && p.kind === 'DR' ? drPhase(a, tb.tail + 1) : null;
   const dfs = (e, f, c, b, g, rem, lf, lax, used) => {
     if(rem === 0) return;
+    if(tb && tq >= 0 && path.length - tq >= tb.tail) return;
+    // past the RZP: DR moves, then the trigger (or, with the trigger on the other side,
+    // nothing that can still make the DR)
+    if(dq && tq < 0 && tb.r + path.length >= tb.R){ if(tb.noTrig || dq(e, c, b) > rem) return; }
     if(h(e, c, b) > rem) return;
     if(gate && gate[g] > rem) return;
     if(eoD >= 0 && path.length > eoD && e !== 0 && f !== 0) return;
@@ -3269,6 +3383,8 @@ function scanFrom(st, a, p, maxLen, onHit, gate, eoG, seed, ban){
       // turn, so no later one may appear.
       if(ban != null && AMT[k] !== 2
          && (Array.isArray(ban) ? ban.includes(AXIS[k]) : (ban >= 0 && AXIS[k] === ban))) continue;
+      const ts = tb ? efMove(tb, tq, path.length + 1, k) : 0;
+      if(ts < 0) continue;
       // Each axis is turned as one contiguous block: <X><Y> and then neither X nor Y
       // again, since such a move merges into the block that just ended.  `used` records
       // the faces already turned in the current block and resets when the axis changes.
@@ -3281,7 +3397,7 @@ function scanFrom(st, a, p, maxLen, onHit, gate, eoG, seed, ban){
       // judging termination by emission alone would let its extensions through.
       let reached = false;
       if(h(ne, nc, nb) === 0 && atGoal(p, ne, nc, nb, nf)){
-        const node = C.applySeq(st0, path);
+        const node = HIT_NODE || p.want || p.kind !== 'DR' ? C.applySeq(st0, path) : null;
         const ok = !p.want || feClass(node, a) === p.want;
         if(ok){
           reached = true;
@@ -3295,8 +3411,11 @@ function scanFrom(st, a, p, maxLen, onHit, gate, eoG, seed, ban){
             onHit(path.slice(), ne, nc, nb, node);
         }
       }
+      const tq0 = tq;
+      if(ts > 0) tq = path.length;
       if(!reached) dfs(ne, nf, nc, nb, ng, rem - 1, fc, AXIS[k],
             AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
+      tq = tq0;
       path.pop();
     }
   };
@@ -3320,6 +3439,14 @@ function scanSwitch(X, a, p, pOther, maxLen, onHit, gate, eoG, seed, ban, seedOt
   const hs = s => h(eoIndex(s, a), S.coCoord(s, a), S.combCoord(s, a));
   const pre = [];
   const cap = Math.min(maxLen - 1, preMax != null ? preMax : Infinity);
+  // A tail ban ({ ax, tail }, an EOM start): ax's quarter turns belong to the trigger, the
+  // last moves of ONE side.  So in the prefix they may only start `tail` moves before the
+  // switch, and then the other side gets none (ban = ax); a prefix without them leaves
+  // the tail ban to the other side.
+  const tb = ban !== null && typeof ban === 'object' && !Array.isArray(ban) ? ban : null;
+  if(tb) ban = null;
+  let tq = -1;
+  const dq = tb && tb.R < Infinity && p.kind === 'DR' ? drPhase(a, tb.tail + 1) : null;
   const rec = (st, used, lf, lax, mask) => {
     // the flipped state is only needed where a switch can happen (or for the EO gate),
     // so it is built on demand
@@ -3341,10 +3468,16 @@ function scanSwitch(X, a, p, pOther, maxLen, onHit, gate, eoG, seed, ban, seedOt
         if(rest > 0 && hs(flip()) <= rest)
           scanFrom(flip(), a, pOther, rest,
             (post, e2, c2, b2, node) => onHit(post, pre.slice(), [e2,c2,b2], node), gate,
-            eoG && { lim: eoG.lim, off: used }, seedOther, ban);
+            eoG && { lim: eoG.lim, off: used }, seedOther, tb ? (tq >= 0 ? { ...tb, noTrig: true } : tb) : ban);
       }
     }
     if(used >= cap) return;
+    // An EOM start's NISS solution has one short side: the side without the trigger ends on
+    // a quarter turn off the DR axis, which can only be an RZP move, at most R - r moves in.
+    // Every split is found from both directions with the shorter side as the prefix (see
+    // above), so the prefix here is always that side: no trigger in it, and no prefix past
+    // the RZP (DR moves after it can no longer end on a switch).
+    if(tb && (tb.r + used >= tb.R || tq >= 0)) return;
     // With a prefix cap there is no distance test on the prefix itself: a longer prefix
     // changes the flipped state from the front, which no table bounds, so that cut lost
     // solutions (checked against an unpruned search); the cap keeps the tree small and
@@ -3370,10 +3503,15 @@ function scanSwitch(X, a, p, pOther, maxLen, onHit, gate, eoG, seed, ban, seedOt
       // same axis-block rule as the ordinary scan, so the prefix cannot contain a
       // reducible run such as R L' R
       if(AXIS[k] === lax && (mask & (1 << FIDX[f]))) continue;
+      const ts = tb ? efMove(tb, tq, pre.length + 1, k) : 0;
+      if(ts !== 0) continue;
       pre.push(MOVES[k]);
       if(pr && used <= 1) pk[used] = k;
+      const tq0 = tq;
+      if(ts > 0) tq = pre.length;
       rec(C.applyMove(st, MOVES[k]), used + 1, f, AXIS[k],
           AXIS[k] === lax ? (mask | (1 << FIDX[f])) : (1 << FIDX[f]));
+      tq = tq0;
       pre.pop();
       if(pr && used <= 1) prSet(prTree(pk, used, k));
     }
@@ -3423,7 +3561,7 @@ function search(scrStr, opt){
       if(bad(nm, Lc) || bad(im, ac)) return;
     }
     seen.add(key);
-    const htr = node ? htrOf(frameNode(X, nm, im), a) : null;
+    const htr = node && !o.lite ? htrOf(frameNode(X, nm, im), a) : null;
     // side: 'n' and 'i' are single-sided solves, 'niss' uses both
     const side = nm.length && im.length ? 'niss' : (im.length ? 'i' : 'n');
     // the edge count belongs to a real DR; the other families get the corner subset only
@@ -3521,14 +3659,22 @@ function rootsFor(X, a, lims, trg){
   const okEOM = x => st => [st, S.invert(st)].some(t => efLab.has(eomLabel(t, x, a)));
   // (banned axis, limit) for each stage this pass knows how to start from
   const stages = [];
-  if(lims.eo    >= 0){ stages.push([eoRef(a), lims.eo, st => eoIndex(st, a) === 0]);
-                       stages.push([eoRef2(a), lims.eo, st => eoIndex2(st, a) === 0]); }
+  // With the RZP on, an EO start's moves have the RZP shape (see efMove): the RZP within
+  // its limit (per step: from the EO's end), then DR moves, then a trigger of up to 5
+  // moves.  The EO axis's quarter turns may only come in the trigger (an EO-breaking one,
+  // F D B2 D' F); without the RZP they are not allowed at all, as before.
+  const eoBan = x => lims.rzpOn ? { ax: x, tail: 4, a, R: lims.rzp, Rp: lims.rzpS } : x;
+  if(lims.eo    >= 0){ stages.push([eoBan(eoRef(a)), lims.eo, st => eoIndex(st, a) === 0]);
+                       stages.push([eoBan(eoRef2(a)), lims.eo, st => eoIndex2(st, a) === 0]); }
   // wrong-axis EO (not the EO of axis a): read on the node or its inverse, as the
   // verbaliser does, since it is not NISS invariant
-  if(lims.waEo  >= 0)  stages.push([a, lims.waEo, st => W.isWAEO(st, a) || W.isWAEO(S.invert(st), a)]);
+  // (with its RZP within the limit, then DR moves, then a wrong-axis trigger of up to 3)
+  if(lims.waEo  >= 0)  stages.push([lims.waRzp != null ? { ax: a, hard: true, tail: 2, a, R: lims.waRzp, Rp: lims.waRzpS } : a,
+                                    lims.waEo, st => W.isWAEO(st, a) || W.isWAEO(S.invert(st), a)]);
   // EOM on axis x: like an EO it ends on x's last quarter turn, and from there on x's
   // quarter turns may only come in the trigger - the last 4 moves (a "tail" ban)
-  if(lims.efEom >= 0) for(const x of pp) stages.push([{ ax: x, tail: 3 }, lims.efEom, okEOM(x)]);
+  if(lims.efEom >= 0) for(const x of pp)
+    stages.push([{ ax: x, tail: 3, a, R: lims.efRz != null ? lims.efRz : Infinity }, lims.efEom, okEOM(x)]);
   if(!stages.length) return [];
   const endsOn = (seq, ban) => {
     if(!seq.length) return true;                 // boundary sits on the other side
@@ -3566,7 +3712,9 @@ function rootsFor(X, a, lims, trg){
       if(!endsOn(P.seq, ban) || !endsOn(Q.seq, ban)) continue;
       if(!node) node = S.compose(S.invert(Q.st), P.st);
       if(!ok(node)) continue;
-      out.push({ nm: P.seq, im: Q.seq, node, ban, len });
+      out.push({ nm: P.seq, im: Q.seq, node, len,
+                 ban: ban !== null && typeof ban === 'object'
+                   ? { ...ban, r: len, R: ban.Rp != null ? len + ban.Rp : ban.R } : ban });
     }
   }
   return out;
@@ -4705,13 +4853,14 @@ function psFinish(node, a, Labs, K, capF, qt){
     for(const q of qs){
       const raw = path.length + q.length;
       if(raw > capF) continue;
-      const dom = S.toDomino(S.compose(st, bridgeState(q)), a);
-      const fc = S.finishCoords(dom);
-      if(raw + fc.lb > capF) continue;
-      const k = fc.cpi + ',' + fc.uei + ',' + fc.sei + '|' + raw;
+      // coordinates first; the state is only built for a hit that is kept
+      const br = bridgeState(q);
+      const [cpi, uei, sei, lb] = S.dominoCoordsOf(st, br, a);
+      if(raw + lb > capF) continue;
+      const k = cpi + ',' + uei + ',' + sei + '|' + raw;
       if(seen.has(k)) continue;
       seen.add(k);
-      cand.push({ p1: path.concat(q), dom, lb: fc.lb, raw });
+      cand.push({ p1: path.concat(q), dom: S.toDomino(S.compose(st, br), a), lb, raw });
     }
   };
   const dfs = (st, e, c, b, rem, lf) => {
@@ -5841,7 +5990,7 @@ function zcPool(x, scramble, fx = ZX_DEF){
   const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
   // the DR-0cXe state as a scramble of its own: the inverse side first, then the normal side
   const S1 = C.invertSeq(x.im).concat(C.parseScramble(scramble), x.nm).join(' ');
-  const steps = L => run(S1, { goals: ['DR'], max: { DR: L }, niss: true }).DR.list;
+  const steps = L => run(S1, { goals: ['DR'], max: { DR: L }, niss: true, lite: true }).DR.list;
   const TOP = 10;
   let list = [];
   if(fx.mode === 'len') list = steps(fx.len);
@@ -5850,7 +5999,21 @@ function zcPool(x, scramble, fx = ZX_DEF){
     if(list.length){
       const mins = {}; for(const y of list) mins[y.side] = Math.min(mins[y.side] ?? 99, y.len);
       const gmin = Math.min(...Object.values(mins));
-      list = steps(Math.min(TOP, gmin + fx.plus + (fx.sep ? 2 : 0)));
+      const D = Math.min(TOP, gmin + fx.plus + (fx.sep ? 2 : 0));
+      // Only as deep as the steps that are kept: each side's own shortest (within D) + plus.
+      // The one-sided shortest comes from cheap one-sided searches, the NISS one from NISS
+      // searches one length at a time; the list then holds every step the filter below
+      // keeps, the same as a search to D would.
+      let Dp = D;
+      if(fx.sep){
+        const steps1 = L2 => run(S1, { goals: ['DR'], max: { DR: L2 }, niss: false, lite: true }).DR.list;
+        for(let L2 = gmin + 1; L2 <= D && (mins.n == null || mins.i == null); L2++)
+          for(const y of steps1(L2)) mins[y.side] = Math.min(mins[y.side] ?? 99, y.len);
+        for(let L2 = gmin + 1; L2 <= D && mins.niss == null; L2++)
+          for(const y of steps(L2)) mins[y.side] = Math.min(mins[y.side] ?? 99, y.len);
+        Dp = Math.min(D, Math.max(...['n', 'i', 'niss'].filter(t => mins[t] != null && mins[t] <= D).map(t => mins[t] + fx.plus)));
+      }
+      list = steps(Dp);
       const top = {}; for(const y of list) top[y.side] = Math.min(top[y.side] ?? 99, y.len);
       list = list.filter(y => y.len <= (fx.sep ? top[y.side] : gmin) + fx.plus);
     }
@@ -6974,7 +7137,10 @@ function run(scramble, opts){
       if(SUBSETS.some(n => subCeil(o.subLim, n) >= d)) ds.push(d);
     // the exhaustive pass takes about 60% of the time when deeper passes follow
     const s0 = ds.length ? 0.6 : 1;
-    const r = prIn(0, s0, () => search(scramble, { max:lim, goal:g, niss:o.niss, axes:o.axes }));
+    const r = prIn(0, s0, () => {
+      const h0 = HIT_NODE; if(o.lite) HIT_NODE = false;
+      try{ return search(scramble, { max:lim, goal:g, niss:o.niss, axes:o.axes, lite:!!o.lite }); }
+      finally{ HIT_NODE = h0; } });
     ds.forEach((d, di) => prIn(s0 + (1 - s0) * di / ds.length, (1 - s0) / ds.length, () => {
       const want = SUBSETS.filter(n => subCeil(o.subLim, n) >= d);
       const extra = searchStaged(scramble, { max:d, goal:g, niss:o.niss, axes:o.axes,
@@ -7160,7 +7326,9 @@ const __Wpend = new Map();
 // the worker builds them one family at a time while nothing else is queued, so the first
 // search does not pay for them.  A search started meanwhile waits for at most the one
 // family being built.
-const __warmQ = ['DR', 'fe1s', 'pseudo', '0c2e', '0c4e'];   // fe2s, fe3s share fe1s's tables
+// [family, lane]: each lane's worker builds the tables its own jobs use
+const WARM_ALL = [['DR', 'dr'], ['fe1s', 'xs'], ['pseudo', 'ps'], ['0c2e', 'zc'], ['0c4e', 'zc']];   // fe2s, fe3s share fe1s's tables
+const __warmQ = WARM_ALL.slice();
 // Random scrambles come from a worker of their own, so a search or the table building in
 // the main worker never holds them up.  It starts building its tables when the page opens
 // and keeps three scrambles made ahead; a press of Random takes one at once and the worker
@@ -7207,21 +7375,40 @@ let __warmOn = false;
 function engineWarm(){
   if(__warmOn) return;
   __warmOn = true;
-  const next = () => {
-    if(!__warmQ.length || __Wbroken) return;
-    if(__Wpend.size){ setTimeout(next, 500); return; }
-    const g = __warmQ.shift();
-    callEngine('warm', { g }).then(next, next);
+  // one queue per worker, run side by side; a worker with a job in hand is left alone
+  const next = l => {
+    if(__Wbroken) return;
+    const k = __warmQ.findIndex(([, kind]) => laneOf(kind) === l);
+    if(k < 0) return;
+    if([...__Wpend.values()].some(p => p.w === __Ws[l])){ setTimeout(() => next(l), 500); return; }
+    const [g] = __warmQ.splice(k, 1)[0];
+    callEngine('warm', { g }, null, null, l).then(() => next(l), () => next(l));
   };
+  const lanes = () => [...new Set(Object.values(LANE_MAP[__Wn]))];
   // the scramble worker goes first (its tables are small), so Random is ready within about
   // a second; the search tables are built after that, without the two competing for the CPU
   let started = false;
-  const start = () => { if(started) return; started = true; if(engineWorker()) setTimeout(next, 50); };
+  const start = () => { if(started) return; started = true;
+    for(const l of lanes()) if(engineWorker(l)) setTimeout(() => next(l), 50); };
   try{ const f = scrFill(); if(f) f.then(start, start); else start(); }catch(e){ start(); }
   setTimeout(start, 4000);
 }
-function engineWorker(){
-  if(__W || __Wbroken) return __W;
+// Search workers.  The jobs fall into four lanes - DR, DR-Xs, pseudo DR, DR-0cXe - that
+// do not wait for each other, so each lane can have a worker of its own and run on its
+// own core.  A worker only builds the tables of its own lanes.  Smaller devices fold the
+// lanes onto fewer workers (one worker: everything in order, as before).
+const __Wn = (() => { try{
+  const c = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2;
+  const m = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 8;
+  return Math.max(1, Math.min(4, c - 1, m < 4 ? 2 : 4)); }catch(e){ return 1; } })();
+// lanes onto workers, balanced on the time each lane takes (DR-Xs and DR-0cXe the most)
+const LANE_MAP = { 1:{ dr:0, xs:0, ps:0, zc:0 }, 2:{ dr:0, zc:0, xs:1, ps:1 },
+                   3:{ dr:0, ps:0, xs:1, zc:2 }, 4:{ dr:0, xs:1, ps:2, zc:3 } };
+const laneOf = kind => LANE_MAP[__Wn][kind] || 0;
+const __Ws = [];
+function engineWorker(l = 0){
+  if(__Wbroken) return null;
+  if(__Ws[l]) return __Ws[l];
   try{
     const src = __drEngine.toString() + '\n__drEngine();\n' + __coLib.toString() + '\n' + __drJob.toString()
               + '\n(' + __drWorkerMain.toString() + ')();';
@@ -7241,27 +7428,29 @@ function engineWorker(){
     // given up for good, and whatever it held is redone on the page
     w.onerror = ev => {
       if(ev && ev.preventDefault) ev.preventDefault();
-      __Wbroken = true; __W = null;
+      __Wbroken = true;
+      for(let k = 0; k < __Ws.length; k++) if(__Ws[k] === w) __Ws[k] = null;
       try{ w.terminate(); }catch(e){}
-      const ps = [...__Wpend.values()]; __Wpend.clear();
-      for(const p of ps) p.fallback();
+      const ps = [...__Wpend.entries()].filter(([, p]) => p.w === w);
+      for(const [id, p] of ps){ __Wpend.delete(id); p.fallback(); }
     };
-    __W = w;
-  }catch(e){ __Wbroken = true; __W = null; }
-  return __W;
+    __Ws[l] = w; if(l === 0) __W = w;
+  }catch(e){ __Wbroken = true; }
+  return __Ws[l] || null;
 }
-// Stop: the worker is thrown away mid-job (its tables go with it and are rebuilt on the
-// next search) and every job it held ends with STOPPED.  On the page (no worker) a job
-// cannot be cut short; the search then stops before the next job.
+// Stop: the workers are thrown away mid-job (their tables go with them and are rebuilt on
+// the next search) and every job they held ends with STOPPED.  On the page (no worker) a
+// job cannot be cut short; the search then stops before the next job.
 const STOPPED = '__stopped';
 function stopEngine(){
-  const w = __W; if(!w) return;
+  for(let k = 0; k < __Ws.length; k++){ const w = __Ws[k]; if(!w) continue; __Ws[k] = null; try{ w.terminate(); }catch(e){} }
   __W = null;
-  try{ w.terminate(); }catch(e){}
   const ps = [...__Wpend.values()]; __Wpend.clear();
   for(const p of ps) p.rej && p.rej(new Error(STOPPED));
+  // the tables are built again, lane by lane, while nothing else runs
+  __warmOn = false; __warmQ.length = 0; __warmQ.push(...WARM_ALL); setTimeout(engineWarm, 1500);
 }
-function callEngine(op, a, onProg, onFrac){
+function callEngine(op, a, onProg, onFrac, lane = 0){
   const A = typeof window!=='undefined' ? window.__DRCORE : null;
   // warming up is only worth it off the page; on the page it would just block it
   const local = op === 'warm' ? () => Promise.resolve(null)
@@ -7269,11 +7458,11 @@ function callEngine(op, a, onProg, onFrac){
     try{ res(__drJob(A, op, a, (l, f) => { if(l != null && onProg) onProg(l);
                                            if(f != null && onFrac) onFrac(f); })); }catch(e){ rej(e); }
   }, 20));
-  const w = engineWorker();
+  const w = engineWorker(lane);
   if(!w) return local();
   return new Promise((res, rej) => {
     const id = ++__Wseq;
-    __Wpend.set(id, { res, rej, onProg, onFrac, fallback: () => local().then(res, rej) });
+    __Wpend.set(id, { res, rej, onProg, onFrac, w, fallback: () => local().then(res, rej) });
     try{ w.postMessage({ id, op, a }); }
     catch(e){ __Wpend.delete(id); local().then(res, rej); }
   });
@@ -8633,7 +8822,10 @@ export default function DRFinderPlus(){
   // needs more than this asks for a new search.
   const drNiss = nissEO || rzpBefore || rzpDuring;
   // (the EO-free EOM is a start too, so EO-free solutions past the depth are found)
-  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree ? efEom : -1 };
+  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree ? efEom : -1,
+                   efRz: eoFree ? (stepF ? efEom + efRzpS : efRzp) : -1,
+                   rzpOn: edh && useRZP, rzp: rzpMax, rzpS: stepR ? rzpS : null,
+                   waRzp: wrongAxis ? waRzp : null, waRzpS: stepW ? waRzpS : null };
   const drCover = { d: drDepth, sub: subLimE, niss: drNiss, lims: drLims };
   const drStale = (() => {
     const c = raw && raw.cover; if(!c) return false;
@@ -8726,72 +8918,85 @@ export default function DRFinderPlus(){
     let jobT = {}; try{ jobT = JSON.parse(localStorage.getItem('drfp-jobt') || '{}') || {}; }catch(e){}
     const estOf = j => jobT[jk(j)] != null ? jobT[jk(j)] : j.w * 2;
     etaRef.current = { jobs, i: 0, f: 0, t: Date.now(), estOf };
-    for(const [ji, j] of jobs.entries()){
-      if(stopRef.current){
-        // stopped between the DR axes: what was found so far is still shown
-        if(parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
-        setBusy(''); setPct(0); return; }
-      const tj = Date.now();
-      etaRef.current = { ...etaRef.current, i: ji, f: 0, t: tj };
-      const inJob = f => { etaRef.current.f = f; setPct(Math.min(100, (doneW + j.w * f) * 100 / W)); };
-      inJob(0);
-      try{
-        if(j.k === 'DR'){
-          setBusy('searching DR — ' + AX[j.ax] + ' axis');
-          await new Promise(r => setTimeout(r, 20));
-          parts.push(...await callEngine('DR', { scr: scr0, opt:{ goals:['DR'], max:{DR:drDepth},
-                                  niss:useNiss, axes:[j.ax], subLim:subLimE,
-                                  lims:drLims, trg: eoFree ? efTrg : null } }, null, inJob));
-          parts.sort((x, y) => x.len - y.len);
-          if(oldRaw) carry(oldRaw.list, parts, ['__tw', '__twK']);
-          // the raw DR list is kept; the breakdown is recomputed from it whenever a stage
-          // setting changes, so tweaking limits never costs another search.  It is handed
-          // over once, after the last axis: each hand-over reads the whole list again on the
-          // page, which held the page for seconds on scrambles with very many DRs
-          if(!(jobs[ji + 1] && jobs[ji + 1].k === 'DR')){
-            setRaw({ list: parts.slice(), scramble: scr0, cover: drCover }); parts.__set = true; }
-        } else if(j.k === 'fam'){
-          setBusy('searching ' + LABEL[j.g]);
-          await new Promise(r => setTimeout(r, 20));
-          out[j.g] = await callEngine('family', { scr: scr0, g:j.g, label:LABEL[j.g],
-                                     opt:{ goals:[j.g], max:{[j.g]:limE[j.g]}, niss:true },
-                                     ps:psSet, feMax: 0 },
-                                   l => { setBusy(l); }, inJob);
-          out['__d_' + j.g] = limE[j.g];                    // how deep this family was searched
-          if(part && res && res[j.g]){
-            if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp']);
-            if(ZC.includes(j.g) && zcKeep) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp']);
+    // the jobs run lane by lane (see laneOf): the lanes side by side, each one's jobs in
+    // order (a family's finishing after its search); the bar adds up every job's share
+    const kindOf = j => j.k === 'DR' ? 'dr' : (j.k === 'feFin' || XS.includes(j.g)) ? 'xs'
+                      : (j.k === 'zcFin' || ZC.includes(j.g)) ? 'zc' : 'ps';
+    const fr = jobs.map(() => 0);
+    const bar = () => setPct(Math.min(100, jobs.reduce((t, j, i) => t + j.w * fr[i], 0) * 100 / W));
+    const laneJobs = new Map();
+    jobs.forEach((j, ji) => { const l = laneOf(kindOf(j)); if(!laneJobs.has(l)) laneJobs.set(l, []); laneJobs.get(l).push([ji, j]); });
+    let failed = false;
+    await Promise.all([...laneJobs.entries()].map(async ([L, list]) => {
+      const call = (op, a, onP, onF) => callEngine(op, a, onP, onF, L);
+      for(const [ji, j] of list){
+        if(stopRef.current || failed) return;
+        const tj = Date.now();
+        const inJob = f => { fr[ji] = f; bar(); };
+        inJob(0);
+        try{
+          if(j.k === 'DR'){
+            setBusy('searching DR — ' + AX[j.ax] + ' axis');
+            await new Promise(r => setTimeout(r, 20));
+            parts.push(...await call('DR', { scr: scr0, opt:{ goals:['DR'], max:{DR:drDepth},
+                                    niss:useNiss, axes:[j.ax], subLim:subLimE,
+                                    lims:drLims, trg: eoFree ? efTrg : null } }, null, inJob));
+            parts.sort((x, y) => x.len - y.len);
+            if(oldRaw) carry(oldRaw.list, parts, ['__tw', '__twK']);
+            // the raw DR list is kept; the breakdown is recomputed from it whenever a stage
+            // setting changes, so tweaking limits never costs another search.  It is handed
+            // over once, after the last axis: each hand-over reads the whole list again on the
+            // page, which held the page for seconds on scrambles with very many DRs
+            if(!(jobs[ji + 1] && jobs[ji + 1].k === 'DR')){
+              setRaw({ list: parts.slice(), scramble: scr0, cover: drCover }); parts.__set = true; }
+          } else if(j.k === 'fam'){
+            setBusy('searching ' + LABEL[j.g]);
+            await new Promise(r => setTimeout(r, 20));
+            out[j.g] = await call('family', { scr: scr0, g:j.g, label:LABEL[j.g],
+                                       opt:{ goals:[j.g], max:{[j.g]:limE[j.g]}, niss:true },
+                                       ps:psSet, feMax: 0 },
+                                     l => { setBusy(l); }, inJob);
+            out['__d_' + j.g] = limE[j.g];                    // how deep this family was searched
+            if(part && res && res[j.g]){
+              if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp']);
+              if(ZC.includes(j.g) && zcKeep) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp']);
+            }
+            setRes({...out});
+          } else if(j.k === 'zcFin'){
+            setBusy('finishing DR-0cXe');
+            const fin = await call('zcFin', { scr: scr0, max: Infinity, set: zcSet, fx: zcFx, qt: qtZc,
+                                       lim: Object.fromEntries(ZC.map(g => [g, lim[g]])),
+                                       // a finish kept from the last time would be reused as it is
+                                       lists: Object.fromEntries(ZC.map(g => [g, zcKeep ? out[g].list
+                                         : out[g].list.map(({ __zf, __zp, ...x }) => x)])) },
+                                     l => { setBusy(l); }, inJob);
+            for(const g of ZC) out[g] = { ...out[g], list: fin[g] };
+            out.__zcK = JSON.stringify([zcSet, zcFx, qtZc]);
+            setRes({...out});
+          } else {
+            // slice fix and finish for the shortest FE_FIN_MAX rows of each DR-Xs family
+            setBusy('finishing DR-Xs');
+            const fin = await call('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx,
+                                       lists: Object.fromEntries(XS.map(g => [g, xsKeep ? out[g].list
+                                         : out[g].list.map(({ __ff, __fp, ...x }) => x)])) },
+                                     l => { setBusy(l); }, inJob);
+            for(const g of XS) out[g] = { ...out[g], list: fin[g] };
+            out.__xsQt = JSON.stringify([qtXs, xsFx]);
+            out.__xsCo = JSON.stringify({ ...xsSet.co, all: !xsSet.on && !xsSet.co.on });
+            setRes({...out});
           }
-          setRes({...out});
-        } else if(j.k === 'zcFin'){
-          setBusy('finishing DR-0cXe');
-          const fin = await callEngine('zcFin', { scr: scr0, max: Infinity, set: zcSet, fx: zcFx, qt: qtZc,
-                                     lim: Object.fromEntries(ZC.map(g => [g, lim[g]])),
-                                     // a finish kept from the last time would be reused as it is
-                                     lists: Object.fromEntries(ZC.map(g => [g, zcKeep ? out[g].list
-                                       : out[g].list.map(({ __zf, __zp, ...x }) => x)])) },
-                                   l => { setBusy(l); }, inJob);
-          for(const g of ZC) out[g] = { ...out[g], list: fin[g] };
-          out.__zcK = JSON.stringify([zcSet, zcFx, qtZc]);
-          setRes({...out});
-        } else {
-          // slice fix and finish for the shortest FE_FIN_MAX rows of each DR-Xs family
-          setBusy('finishing DR-Xs');
-          const fin = await callEngine('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx,
-                                     lists: Object.fromEntries(XS.map(g => [g, xsKeep ? out[g].list
-                                       : out[g].list.map(({ __ff, __fp, ...x }) => x)])) },
-                                   l => { setBusy(l); }, inJob);
-          for(const g of XS) out[g] = { ...out[g], list: fin[g] };
-          out.__xsQt = JSON.stringify([qtXs, xsFx]);
-          out.__xsCo = JSON.stringify({ ...xsSet.co, all: !xsSet.on && !xsSet.co.on });
-          setRes({...out});
-        }
-      }catch(e){ fail(e); return; }
-      doneW += j.w;
-      { const sec = (Date.now() - tj) / 1000, k = jk(j);
-        jobT[k] = jobT[k] != null ? 0.5 * jobT[k] + 0.5 * sec : sec;
-        try{ localStorage.setItem('drfp-jobt', JSON.stringify(jobT)); }catch(e){} }
-    }
+        }catch(e){ if(!failed){ failed = true; fail(e); } return; }
+        fr[ji] = 1; bar();
+        { const sec = (Date.now() - tj) / 1000, k = jk(j);
+          jobT[k] = jobT[k] != null ? 0.5 * jobT[k] + 0.5 * sec : sec;
+          try{ localStorage.setItem('drfp-jobt', JSON.stringify(jobT)); }catch(e){} }
+      }
+    }));
+    if(stopRef.current){
+      // stopped between the DR axes: what was found so far is still shown
+      if(parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
+      setBusy(''); setPct(0); return; }
+    if(failed) return;
     setPct(100);
     setBusy(''); setPct(0);
   };

@@ -52,6 +52,7 @@ The (?) buttons next to some settings explain them in more detail.
 
 - Everything inside the settings is searched; nothing is cut by time or by a number of rows. Past the DR limit (the default 4a1,4e limit of 12), the DR is searched from the EO, wrong-axis EO and EOM starts.
 - The pseudo DR finish turns the pseudo DR into a DR with up to 4 layer moves, then finishes optimally.
+- The search runs in Web Workers, one per family lane (DR, DR-Xs, pseudo DR, DR-0cXe) when the device has the cores for it, so the lanes run side by side.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
 ## Source and build
