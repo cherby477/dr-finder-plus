@@ -9630,7 +9630,6 @@ export default function DRFinderPlus(){
     return out;
   })();
   const xs = xsBy.s && xsBy.s.all.length ? xsBy.s : xsBy.c || xsBy.s || { all: [], best: 0, opt: [], plus: [] };
-  const seoNm = pref.seoName && pref.seoName !== 'other' ? pref.seoName : 'Slice EO';
   const groups = ROUTES.filter(r => r.on).map(r => {
     const all = verb ? verb.filter(r.pick) : [];
     const b = all.length ? all[0].total : 0;
@@ -9959,13 +9958,13 @@ export default function DRFinderPlus(){
                           : raw ? (drStale && staleNote ? 'Settings changed since the search.' : 'No solution') : 'Not searched'}/>)}
 
           {/* each family's ways in on their own, like DR's routes */}
-          {xsOn && [['s', xsOnR, 'DR-Xs from ' + seoNm], ['c', xsCoOn, 'DR-Xs from CO']].map(([l, o, nm]) => o && (
+          {xsOn && [['s', xsOnR, 'DR-Xs'], ['c', xsCoOn, 'CO first']].map(([l, o, nm]) => o && (
             xsBy[l] && xsBy[l].all.length
             ? <Best key={l} id={'xs' + l} name={nm} g={xsBy[l]} stale={xsStale && staleNote}/>
             : <Empty key={l} name={nm} msg={busy && !xsFinished ? 'Searching\u2026'
                                       : !xsSearched ? 'Not searched' : 'No solution'}/>))}
 
-          {on.pseudo && [['n', psLaneN, 'pseudo DR from EO'], ['z', psLaneZ, 'pseudo DR from EO-0s8d']].map(([l, o, nm]) => {
+          {on.pseudo && [['n', psLaneN, 'pseudo DR'], ['z', psLaneZ, 'EO-0s8d']].map(([l, o, nm]) => {
             if(!o) return null;
             const q = psBy[l];
             return q && !(capOf('ps') && q.total > capOf('ps'))
@@ -9978,7 +9977,7 @@ export default function DRFinderPlus(){
             : <Empty key={l} name={nm} msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
                                           : q ? overMsg(capOf('ps')) : 'No solution'}/>; })}
 
-          {zcOn && zcOnR && [['e', zcEoOn, 'DR-0cXe from EO'], ['s', zcShOn, 'DR-0cXe from Shiftable EO']].map(([l, o, nm]) => o && (
+          {zcOn && zcOnR && [['e', zcEoOn, 'DR-0cXe'], ['s', zcShOn, 'Shiftable EO']].map(([l, o, nm]) => o && (
             zcRoute && zcRoute[l] && zcRoute[l].all.length
             ? <Best key={l} id={'zc' + l} name={nm} g={zcRoute[l]} stale={zcStale && staleNote}/>
             : <Empty key={l} name={nm} msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>))}

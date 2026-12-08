@@ -9,7 +9,7 @@ Everything runs in your browser. Nothing you enter is sent anywhere, and the set
 ## How to use
 
 1. Paste a scramble and press Search (or Enter). Random puts in a random-state scramble in the WCA FMC form (R' U' F … R' U' F).
-2. Best solutions shows the shortest full solutions for each route, written as a reconstruction. Each way into a family has its own section (DR: EDH / wrong-axis / EO-free; DR-Xs: from Slice EO / from CO; pseudo DR: from EO / from EO-0s8d; DR-0cXe: from EO / from Shiftable EO):
+2. Best solutions shows the shortest full solutions for each route, written as a reconstruction. Each way into a family has its own section (DR: EDH / wrong-axis DR / EO-free; DR-Xs / CO first; pseudo DR / EO-0s8d; DR-0cXe / Shiftable EO):
 
 ```
 (L2 D') // EO 2
