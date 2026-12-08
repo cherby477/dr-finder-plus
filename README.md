@@ -9,7 +9,7 @@ Everything runs in your browser. Nothing you enter is sent anywhere, and the set
 ## How to use
 
 1. Paste a scramble and press Search (or Enter). Random puts in a random-state scramble in the WCA FMC form (R' U' F … R' U' F).
-2. Best solutions shows the shortest full solutions for each route, written as a reconstruction:
+2. Best solutions shows the shortest full solutions for each route, written as a reconstruction. Each way into a family has its own section (DR: EDH / wrong-axis / EO-free; DR-Xs: from Slice EO / from CO; pseudo DR: from EO / from EO-0s8d; DR-0cXe: from EO / from Shiftable EO):
 
 ```
 (L2 D') // EO 2
@@ -33,16 +33,18 @@ The left panel has one tab for each DR family. Each family can be reached from s
 
 The finish after the DR is the optimal one within the settings. The settings include the quarter-turn limits per HTR subset, and optional DR-breaking finishes (HTR-1s, 4a1,4e, HTR-2s). A DR-breaking finish is used only when it is shorter; when the same moves read as an ordinary HTR and finish on one side, they are written that way.
 
-The RZP details can cut the NISS switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule).
+The RZP details can cut the NISS switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule: drag each ARM to the fewest pairs it switches at, or to "never").
 
-The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written, the display, and the search (one more move on every step limit).
+pseudo DR and DR-0cXe use the DR tab's EO settings unless their "Same as DR" is turned off.
+
+The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written (commas or spaces between the parts, the DR line as DR / HTR subset / both with or without the axis, DR-Xs as `DR-1s, 4b2` or `4b2-1s`, Slice EO with or without its EO-XsYd), the display (including a net of the scrambled cube and the colour of each face), and the search (one more move on every step limit).
 
 ## Labels
 
 - `DR-4c6e`: an RZP state, written as its bad corners and bad edges (4c, 6e).
 - `2c3,2e`: the HTR subset of the DR's corners, then its bad edges.
 - `4a1:3α,4h:3β` (All results, under the type): the corner and edge FR subsets of the DR, as in the FR subsets articles (6e / 8e with 0c or 2c corners are left as the bad-edge count).
-- `DR-1s (2c5, UD-color, FB-face)`: a DR-Xs. 1s is the number of slices to fix. color is the axis of the colour the corners are oriented to, and face is the axis of the faces it points to.
+- `DR-1s, 2c5, UD-color, FB-face`: a DR-Xs. 1s is the number of slices to fix. color is the axis of the colour the corners are oriented to, and face is the axis of the faces it points to.
 - `EO-2s2d`: an EOM (EO-free trigger route), written as EO-XsYd: X flipped slice edges, Y flipped DR-layer edges.
 - `( )`: moves on the inverse side (NISS).
 
@@ -52,7 +54,7 @@ The (?) buttons next to some settings explain them in more detail.
 
 - Everything inside the settings is searched; nothing is cut by time or by a number of rows. Past the DR limit (the default 4a1,4e limit of 12), the DR is searched from the EO, wrong-axis EO and EOM starts.
 - The pseudo DR finish turns the pseudo DR into a DR with up to 4 layer moves, then finishes optimally.
-- The search runs in Web Workers, one per family lane (DR, DR-Xs, pseudo DR, DR-0cXe) when the device has the cores for it, so the lanes run side by side.
+- DR is searched first; the other families start when it is done. They run in Web Workers, one per family lane (DR-Xs, pseudo DR, DR-0cXe) when the device has the cores for it, so those lanes run side by side.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
 ## Source and build

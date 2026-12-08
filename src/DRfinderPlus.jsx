@@ -155,6 +155,13 @@ function applyMove(s, mv){
 }
 function applySeq(s, mvs){ let r=s; for(const m of mvs) r=applyMove(r,m); return r; }
 function parseScramble(t){ return t.trim().split(/\s+/).filter(m=>MOVES.includes(m)); }
+// the face (0U 1R 2F 3D 4L 5B) whose colour each of the 54 stickers shows after the moves,
+// in the order U(0-8) R(9-17) F(18-26) D(27-35) L(36-44) B(45-53), each face read row by row
+function faceletsOf(seq){
+  let st = []; for(let i = 0; i < 54; i++) st.push(i);
+  for(const mv of seq) if(SM[mv]) st = faceletApply(st, mv);
+  return st.map(FACELET_FACE);
+}
 function invertSeq(m){ return [...m].reverse().map(x=>MOVE_INV[x]); }
 
 // ---------- derived properties ----------
@@ -189,7 +196,7 @@ function arm(s, d, f){
   return {e,c};
 }
 
-return {MOVES,MOVE_INV,MOVE_FACE,FACE_AXIS,MOVE_AXIS,AXIS_NAME,AXIS_KEY,MOVE_AMT,mkMove,EPERM,EFLIP,SLOT_AXES,IDX,CPERM,CTW,initState,applyMove,applySeq,parseScramble,invertSeq,SLICE,IN_SLICE,badEdges,eoSolved,coAxis,badCorners,badDrEdges,drm,isDR,arm,SM};
+return {faceletsOf,MOVES,MOVE_INV,MOVE_FACE,FACE_AXIS,MOVE_AXIS,AXIS_NAME,AXIS_KEY,MOVE_AMT,mkMove,EPERM,EFLIP,SLOT_AXES,IDX,CPERM,CTW,initState,applyMove,applySeq,parseScramble,invertSeq,SLICE,IN_SLICE,badEdges,eoSolved,coAxis,badCorners,badDrEdges,drm,isDR,arm,SM};
 })();
 
 const H = (()=>{
@@ -5460,9 +5467,10 @@ function psLim(lim){
 // the RZP settings that apply after a normal EO (k < 0) or an EO-0s8d
 function psLane(LN, k){
   const L = LN.lanes && LN.lanes[k < 0 ? 'n' : 'z'];
-  if(!L) return { on: true, rzpOn: LN.rzpOn, rzp: LN.rzp, rzpStep: LN.rzpStep, rzpS: LN.rzpS, rzpNiss: LN.rzpNiss };
+  if(!L) return { on: true, rzpOn: LN.rzpOn, rzp: LN.rzp, rzpStep: LN.rzpStep, rzpS: LN.rzpS, rzpNiss: LN.rzpNiss,
+                  rzpBefore: LN.rzpBefore !== false };
   return { on: L.on !== false, rzpOn: !!L.rzpOn, rzp: L.rzp != null ? L.rzp : 5, rzpStep: !!L.rzpStep,
-           rzpS: L.rzpS != null ? L.rzpS : 1, rzpNiss: L.rzpNiss !== false,
+           rzpS: L.rzpS != null ? L.rzpS : 1, rzpNiss: L.rzpNiss !== false, rzpBefore: L.rzpBefore !== false,
            ...(L.trg ? { trg: L.trg } : {}) };
 }
 // does seq end on two opposite-face quarter turns of axis ax (F B, R L', ...)?
@@ -5501,6 +5509,16 @@ const PS_RZP_CLASSES = ['4c4e', '3c2e', '4c2e', '7c8e'];
 function psTrgMask(trg){
   return TRIGGERS.map((g, i) => (!trg || !!trg[i]) && PS_RZP_CLASSES.includes(TRIGGER_DRM[i]));
 }
+// NISS before step: an RZP played only on the other side from the one the EO ended on is
+// a switch at the step's start (an EO on both sides may have ended on either)
+const beforeOK = (ep, mp, before) => {
+  if(before !== false) return true;
+  const dn = mp[0] - ep[0], di = mp[1] - ep[1];
+  if((dn > 0) === (di > 0)) return true;
+  if(ep[0] && ep[1]) return true;
+  const eoSide = ep[0] ? 'n' : ep[1] ? 'i' : null;
+  return !eoSide || eoSide === (dn > 0 ? 'n' : 'i');
+};
 function psRZP(c, LN){
   const groups = triggerGroups(psTrgMask(LN.trg));
   const end = [c.nm.length, c.im.length];
@@ -5528,6 +5546,7 @@ function psRZP(c, LN){
       if(mp[0] > cut[0] || mp[1] > cut[1]) continue;           // EO runs into the trigger
       if(LN.rzpStep ? mt - c.eo > LN.rzpS : mt > LN.rzp) continue;
       if(!LN.rzpNiss && mp[0] - c.ep[0] > 0 && mp[1] - c.ep[1] > 0) continue;
+      if(!beforeOK(c.ep, mp, LN.rzpBefore)) continue;
       if(mp[0] !== end[0] && mp[1] !== end[1]) continue;       // the rest on one side
       if(!best || mt < best.mt) best = { mp, mt, cls: TRIGGER_DRM[g], trig: tail.join(' ') };
     }
@@ -5808,6 +5827,7 @@ function zcRZP(c, a, set){
       if(mp[0] > cut[0] || mp[1] > cut[1]) continue;           // the EO runs into the trigger
       if(set.rzpStep ? mt - c.eo > set.rzpS : mt > set.rzp) continue;
       if(!set.rzpNiss && mp[0] - c.ep[0] > 0 && mp[1] - c.ep[1] > 0) continue;
+      if(!beforeOK(c.ep, mp, set.rzpBefore)) continue;
       if(mp[0] !== end[0] && mp[1] !== end[1]) continue;       // the rest on one side
       if(!best || mt < best.mt) best = { mp, mt, cls, trig: tail.join(' ') };
     }
@@ -7173,7 +7193,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={frOf,FRS,randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={facelets:t=>C.faceletsOf(C.parseScramble(t)),frOf,FRS,randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -7211,17 +7231,22 @@ function __drJob(A, op, a, prog){
     // DR-Xs: slice fix and finish for the shortest rows of each family, cached on them;
     // progress counts rows over all the families
     // with the Slice EO -> RZP-Xs reading on, only the rows it reads are finished
+    // each row's ways in (Slice EO, CO): Best solutions shows each one's best on its own,
+    // so each keeps its own bound below
     const gs = Object.keys(a.lists);
     const pick = {};
     for(const g of gs){
       const L = a.lists[g], ix = [];
       for(let i = 0; i < L.length && ix.length < a.max; i++){
         const co = a.xs && a.xs.co;
+        const ln = [];
         if(a.xs && (a.xs.on || (co && co.on))){ let r = null;
           if(a.xs.on){ try{ r = A.xsRead({ ...L[i], goal: g }, a.scr, a.xs); }catch(e){} }
-          if(!r && co && co.on && __coLib().coRead(L[i].nm, L[i].im, co)) r = true;
-          if(!r) continue; }
-        ix.push(i);
+          if(r) ln.push('s');
+          if(co && co.on && __coLib().coRead(L[i].nm, L[i].im, co)) ln.push('c');
+          if(!ln.length) continue; }
+        else ln.push('s');
+        ix.push([i, ln]);
       }
       pick[g] = ix;
     }
@@ -7231,7 +7256,7 @@ function __drJob(A, op, a, prog){
     // cannot reach the cap is dropped.  The rows that can are finished exactly as before,
     // so the best and +1 lists come out the same (checked on 3 scrambles, 194 rows).
     const rows = [];
-    for(const g of gs) for(const i of pick[g]) rows.push({ g, x: a.lists[g][i] });
+    for(const g of gs) for(const [i, ln] of pick[g]) rows.push({ g, x: a.lists[g][i], ln });
     const N = Math.max(1, rows.length);
     prog('finishing DR-Xs \u2014 slice fixes', 0);
     const fx = a.fx || A.FX_DEF;
@@ -7243,59 +7268,101 @@ function __drJob(A, op, a, prog){
       prog(null, 0.25 * (j + 1) / N);
     });
     rows.sort((u, v) => u.ord - v.ord);
-    let best = Infinity;
+    // Each way in needs its own best and every row of it up to that best + 1.  A finish
+    // found within its cap (x.__ffCap) is the row's optimum; one found above it is only a
+    // finish (the optimum is somewhere above the cap), and none at all means the row needs
+    // more than the cap.  First every row is finished within the best of both ways + 1 (as
+    // one bound, the quickest); then each way in looks again at its rows that are not known
+    // up to its own best + 1.
+    const best = { s: Infinity, c: Infinity };
+    const known = x => x.__ff && (x.__ffCap == null || x.__ff.total <= x.__ffCap) ? Infinity
+                     : x.__ffCap != null ? x.__ffCap : -1;
+    const fin = (r, cap, fr0, fr1) => {
+      const x = r.x;
+      if(known(x) >= cap) return;
+      if(r.lb > cap){ if(x.__ff === undefined) x.__ff = null; x.__ffCap = Math.max(known(x), r.lb - 1); return; }
+      delete x.__ff;
+      let f = null;
+      try{ f = A.withProg(() => A.feFinish(x, a.scr, r.g, fx, a.qt, cap), q => prog(null, fr0 + (fr1 - fr0) * q)); }
+      catch(e){ x.__ff = null; }
+      x.__ffCap = cap;
+      if(f) for(const l of r.ln) if(f.total < best[l]) best[l] = f.total;
+    };
     rows.forEach((r, j) => {
-      if(j % 5 === 0) prog('finishing DR-Xs \u2014 ' + j + ' / ' + rows.length, 0.25 + 0.75 * j / N);
-      if(r.lb > best + 1){ if(r.x.__ff === undefined) r.x.__ff = null; delete r.x.__fp; return; }
-      try{ const f = A.withProg(() => A.feFinish(r.x, a.scr, r.g, fx, a.qt, best + 1),
-                                fr => prog(null, 0.25 + 0.75 * (j + fr) / N));
-           if(f && f.total < best) best = f.total; }
-      catch(e){ r.x.__ff = null; }
+      if(j % 5 === 0) prog('finishing DR-Xs \u2014 ' + j + ' / ' + rows.length, 0.25 + 0.7 * j / N);
+      fin(r, Math.min(best.s, best.c) + 1, 0.25 + 0.7 * j / N, 0.25 + 0.7 * (j + 1) / N);
     });
+    // each way in: its rows not yet known up to its own best + 1
+    for(const l of ['s', 'c']){
+      const L = rows.filter(r => r.ln.includes(l));
+      for(let k = 0; k < L.length; k++){
+        if(known(L[k].x) >= best[l] + 1) continue;
+        prog('finishing DR-Xs \u2014 checking', 0.95 + 0.05 * k / L.length);
+        fin(L[k], best[l] + 1, 0.95, 0.95);
+      }
+    }
+    for(const r of rows){ delete r.x.__fp; if(r.x.__ff === undefined) r.x.__ff = null; }
     prog(null, 1);
     return a.lists;
   }
   if(op === 'zcFin'){
     // DR-0cXe: the DR step and the optimal finish, for the rows the route reads, hopeful
-    // ones first and each only within the best so far + 1 (as for DR-Xs)
+    // ones first and each only within the best so far + 1 (as for DR-Xs).  Each way in (EO,
+    // Shiftable EO) is read and finished on its own with its own bounds, as Best solutions
+    // shows each one's best; a row's result is { lanes: true, e: ..., s: ... }.
     const fx = a.fx || A.ZX_DEF, rows = [];
+    const lanes = [['e', { ...a.set, shOn: false }], ['s', { ...a.set, eoOn: false }]]
+      .filter(([l]) => l === 'e' ? a.set.eoOn !== false : !!a.set.shOn);
     for(const g of Object.keys(a.lists)){
       let n = 0;
       for(const x of a.lists[g]){
         if(x.len > a.lim[g] || n >= a.max) continue;
-        const xg = { ...x, goal: g };
-        let r = null; try{ r = A.zcRead(xg, a.scr, a.set); }catch(e){}
-        if(!r) continue;
-        n++; rows.push({ x, xg, r });
+        let any = false;
+        for(const [l, st] of lanes){
+          const xg = { ...x, goal: g, __zf: undefined };
+          let r = null; try{ r = A.zcRead(xg, a.scr, st); }catch(e){}
+          if(!r) continue;
+          any = true; rows.push({ x, xg, r, l, st });
+        }
+        if(any) n++;
       }
     }
+    const out = new Map();
+    const put = (x, l, f) => { const o = out.get(x) || (x.__zf && x.__zf.lanes ? { ...x.__zf } : { lanes: true });
+      o[l] = f; out.set(x, o); };
     // from one RZP only up to its shortest + span (the rest are not finished or shown)
     if(a.set && a.set.span != null){
-      const kept = new Set(A.spanKeep(rows, e => e.xg.goal + '|' + A.prefixKey(e.r.lines.slice(0, -1)),
+      const kept = new Set(A.spanKeep(rows, e => e.l + '|' + e.xg.goal + '|' + A.prefixKey(e.r.lines.slice(0, -1)),
                                       e => e.x.len, a.set.span));
-      for(const e of rows) if(!kept.has(e)) e.x.__zf = null;
+      for(const e of rows) if(!kept.has(e)) put(e.x, e.l, null);
       rows.splice(0, rows.length, ...rows.filter(e => kept.has(e)));
     }
     const N = Math.max(1, rows.length);
+    // one DR-step pool per row, shared by its ways in
+    const pools = new Map();
     rows.forEach((r, j) => {
-      if(j % 5 === 0) prog('finishing DR-0cXe \u2014 DR steps ' + j + ' / ' + rows.length, 0.4 * j / N);
-      try{ const P = A.zcPool(r.xg, a.scr, fx); r.ord = P.lb; r.trig = P.trig; }catch(e){ r.ord = 99; r.trig = false; }
+      if(j % 5 === 0) prog('finishing DR-0cXe — DR steps ' + j + ' / ' + rows.length, 0.4 * j / N);
+      try{ let P = pools.get(r.x); if(!P){ P = A.zcPool(r.xg, a.scr, fx); pools.set(r.x, P); } else r.xg.__zp = P;
+           r.ord = P.lb; r.trig = P.trig; }catch(e){ r.ord = 99; r.trig = false; }
     });
     // rows with a trigger first (they are shown first), each group with its own bound
     rows.sort((u, v) => (v.trig - u.trig) || u.ord - v.ord);
-    let best = Infinity, bestT = Infinity;
+    const best = { e: Infinity, s: Infinity }, bestT = { e: Infinity, s: Infinity };
     rows.forEach((r, j) => {
-      if(j % 5 === 0) prog('finishing DR-0cXe \u2014 ' + j + ' / ' + rows.length, 0.4 + 0.6 * j / N);
-      let f = r.x.__zf !== undefined ? r.x.__zf : null;     // kept from an earlier search
+      if(j % 5 === 0) prog('finishing DR-0cXe — ' + j + ' / ' + rows.length, 0.4 + 0.6 * j / N);
+      const prev = r.x.__zf && r.x.__zf.lanes ? r.x.__zf[r.l] : undefined;   // kept from an earlier search
+      let f = prev !== undefined ? prev : null;
       // a row without a trigger only matters while no trigger solution was found
-      const bd = r.trig ? bestT : (bestT < Infinity ? -1 : best);
-      if(r.ord <= bd + 1){
-        try{ f = A.zcFinish(r.xg, a.scr, a.set, fx, a.qt, bd + 1); }catch(e){ f = null; }
+      const bd = r.trig ? bestT[r.l] : (bestT[r.l] < Infinity ? -1 : best[r.l]);
+      if(prev === undefined && r.ord <= bd + 1){
+        if(!r.xg.__zp && pools.get(r.x)) r.xg.__zp = pools.get(r.x);
+        try{ f = A.zcFinish(r.xg, a.scr, r.st, fx, a.qt, bd + 1); }catch(e){ f = null; }
       }
-      r.x.__zf = f;
-      if(f && f.total < best) best = f.total;
-      if(f && f.trig && f.total < bestT) bestT = f.total;
+      put(r.x, r.l, f);
+      if(f && f.total < best[r.l]) best[r.l] = f.total;
+      if(f && f.trig && f.total < bestT[r.l]) bestT[r.l] = f.total;
     });
+    for(const [x, o] of out) x.__zf = o;
     prog(null, 1);
     return a.lists;
   }
@@ -7305,8 +7372,15 @@ function __drJob(A, op, a, prog){
   const r = A.run(a.scr, { ...a.opt, onFrac: frac(0, sh) })[a.g];
   if(a.g === 'pseudo'){
     prog('finishing pseudo DR from EO', sh);
-    try{ r.route = { key: JSON.stringify(a.ps),
-                     val: A.withProg(() => A.pseudoRoute(r.list, a.ps, a.scr), frac(sh, 1 - sh)) }; }
+    // each way in (EO, EO-0s8d) on its own, as Best solutions shows each one's best:
+    // val = { n: route, z: route }
+    try{ const ps = a.ps, Ls = ps.lanes || {}, val = {};
+         const ways = ['n', 'z'].filter(k => Ls[k] ? Ls[k].on !== false : k === 'n');
+         ways.forEach((k, i) => {
+           const only = { ...ps, lanes: Object.fromEntries(['n', 'z'].map(m => [m, { ...(Ls[m] || {}), on: m === k }])) };
+           val[k] = A.withProg(() => A.pseudoRoute(r.list, only, a.scr), frac(sh + (1 - sh) * i / ways.length, (1 - sh) / ways.length));
+         });
+         r.route = { key: JSON.stringify(a.ps), val }; }
     catch(e){ r.route = null; }
   }
   if(a.feMax){
@@ -7483,6 +7557,8 @@ const CSS = `
     font-family:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
     font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
   .wrap,.wrap *,.wrap *::before,.wrap *::after{box-sizing:border-box}
+  /* no blue flash where a tap lands on a phone (the pressed state shows it instead) */
+  .wrap,.wrap *{-webkit-tap-highlight-color:transparent}
   :where(.wrap) button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
   .wrap :focus-visible{outline:2px solid var(--txt);outline-offset:2px;border-radius:4px}
   .shell{max-width:1240px;margin:0 auto}
@@ -7521,6 +7597,14 @@ const CSS = `
     margin-top:.35rem;font-size:.8rem;color:var(--mut)}
   .scr-st .pc{font-family:var(--mono);color:var(--txt)}
   .scr-st .err{color:var(--err)}
+  .scr-net{margin-top:.5rem}
+  .net{display:block}
+  .net .net-bg{fill:var(--net-bg, #0d0d0d)}
+  .net-prev{margin:.4rem 0 .2rem}
+  .swr{display:inline-flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end}
+  .sw-c{width:1.45rem;height:1.45rem;border-radius:5px;border:1px solid var(--line2,#555);background:var(--sc);padding:0;cursor:pointer}
+  .sw-c.on{outline:2px solid var(--txt);outline-offset:2px}
+  .sw-c:focus-visible{outline:2px solid var(--txt);outline-offset:2px}
 
   /* two columns: settings on the left, results on the right */
   .main{display:grid;grid-template-columns:minmax(0,370px) minmax(0,1fr);gap:1.4rem;
@@ -7571,6 +7655,7 @@ const CSS = `
   .arm-b:hover{border-color:var(--txt)}
   .arm-c i{font-style:normal;color:var(--mut);font-size:.9em}
   .arm-t td:first-child{width:3rem}
+  .arm-t td[data-thr]{height:2.3rem}
   .modal-body .note{color:var(--mut);font-size:.85em;margin:.2rem 0 0}
   .chk-l{display:inline-flex;align-items:center;gap:.45rem}
   .stg-q,.br-q{display:inline-flex;align-items:center;margin:0 .4rem}
@@ -7910,7 +7995,7 @@ function Check({ on, onChange, children, aria, help }){
 }
 // (?) help: a short note, and an example where one helps, shown when the (?) is clicked
 const HELP = {
-  eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
+  eo: ['EO of the edges on one axis. Max moves is the EO step; pseudo DR and DR-0cXe use the same one unless their "Same as DR" is off.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
   limPlus: ["Raises the top of every step's move limit by one (not Finish). Searches with the higher limits can take much longer. When it is turned off, the limits above the old tops come back down."],
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
@@ -7950,13 +8035,16 @@ const HELP = {
   zeroF: ["Also write the fs / fd counts of EO-free RZP labels when they are 0.", 'DR-6c6e 0fs 1fd'],
   cf: ["color: the axis of the colour the corners are oriented to. face: the axis of the faces that colour points to. NISS swaps them."],
   fixName: ["Start the slice fix line with \"slice fix\".", 'slice fix, 4b2,2e'],
+  comma: ["Put a comma between the parts of every comment (and after the RZP when it shares the DR line). Off: a space.", 'DR, 4a1,4e, FB\nDR 4a1,4e FB'],
+  rzpOwn: ["Write the RZP on a line of its own. Off: the RZP moves open the DR line (with a comma after them when commas are on)."],
+  sameEo: ["Use the EO settings of DR (Max moves, NISS EO, pairs). Off: this family has EO settings of its own."],
   h1: ["Search for finishes after the DR like R L' U2 R L'.", "U D R2 U // HTR\nR' L // HTR-1s\nU2 R' L // finish"],
   ax: ["Search for finishes after the DR like F U2 R2 L2 D2 B.", "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
   h2: ["Search for finishes after the DR like R L' U D' L U' D R' L.", "R' L U' D // DR-2s\nR // HTR-2s\nU D' R L' // finish"],
 };
 // the same notes in Japanese (Settings > Display > (?) language); the examples stay as they are
 const HELP_JA = {
-  eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数で、DR・pseudo DR・DR-0cXe で共通です。',
+  eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数です。pseudo DR と DR-0cXe も、「Same as DR」をオフにしない限り同じ設定を使います。',
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
   limPlus: "Finish 以外のすべての step で、手数の上限を1つ上げます。上限を上げた探索はかなり遅くなることがあります。OFF に戻すと、元の上限を超えた値は上限まで下がります。",
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
@@ -7994,6 +8082,9 @@ const HELP_JA = {
   zeroF: "EO-free RZP のfs/fdラベルが0のときも書きます。",
   cf: "color: コーナーが揃っている色の軸。face: その色が向いている面の軸。NISS で入れ替わります。",
   fixName: "slice fix の行の先頭に「slice fix」と書きます。",
+  comma: "すべてのコメントで、区切りにコンマを入れます（RZP を DR の行にまとめるときの RZP の後ろも）。オフにすると空白で区切ります。",
+  rzpOwn: "RZP を1行で書きます。オフにすると RZP の手を DR の行の先頭に書きます（コンマがオンなら RZP の後ろにコンマ）。",
+  sameEo: "DR と同じ EO の設定（Max moves・NISS EO・pairs）を使います。オフにすると、このファミリーだけの EO の設定になります。",
   h1: "R L' U2 R L'のようなDR後の解答を探します。",
   ax: "F U2 R2 L2 D2 BのようなDR後の解答を探します。",
   h2: "R L' U D' L U' D R' LのようなDR後の解答を探します。",
@@ -8067,19 +8158,21 @@ const Car = ({ open }) => (
   </span>
 );
 // The RZP settings of one way into a route (each first step has its own).
-const RZP_DEF = { on: true, step: true, max: 5, s: 1, niss: false };
+const RZP_DEF = { on: true, step: true, max: 5, s: 1, niss: false, before: true };
 // trgDef: the default trigger set (each way in keeps its own; null = the default)
 function useRzp(d = RZP_DEF, trgDef = null){
   const [on, setOn] = useState(d.on), [step, setStep] = useState(d.step);
   const [max, setMax] = useState(d.max), [s, setS] = useState(d.s), [niss, setNiss] = useState(d.niss);
+  const [before, setBefore] = useState(d.before !== false);
   const [trg, setTrg] = useState(null);
   const trgE = trg || (trgDef ? trgDef() : null);
-  return { on, setOn, step, setStep, max, setMax, s, setS, niss, setNiss, trgE, setTrg,
-           reset(){ setOn(d.on); setStep(d.step); setMax(d.max); setS(d.s); setNiss(d.niss); setTrg(null); },
-           snap(){ return { on, step, max, s, niss, trg }; },
+  return { on, setOn, step, setStep, max, setMax, s, setS, niss, setNiss, before, setBefore, trgE, setTrg,
+           reset(){ setOn(d.on); setStep(d.step); setMax(d.max); setS(d.s); setNiss(d.niss); setBefore(d.before !== false); setTrg(null); },
+           snap(){ return { on, step, max, s, niss, before, trg }; },
            load(v){ if(!v) return; if('on' in v) setOn(v.on); if('step' in v) setStep(v.step); if('max' in v) setMax(v.max);
-                    if('s' in v) setS(v.s); if('niss' in v) setNiss(v.niss); if('trg' in v) setTrg(v.trg); },
-           plain(){ return { rzpOn: on, rzpStep: step, rzp: max, rzpS: s, rzpNiss: niss, trg: trgE }; } };
+                    if('s' in v) setS(v.s); if('niss' in v) setNiss(v.niss); if('before' in v) setBefore(v.before);
+                    if('trg' in v) setTrg(v.trg); },
+           plain(){ return { rzpOn: on, rzpStep: step, rzp: max, rzpS: s, rzpNiss: niss, rzpBefore: before, trg: trgE }; } };
 }
 // "max 4 · RZP +1": a way in, at a glance
 const laneSum = (eo, r) => 'max ' + eo + (r.on ? ' \u00b7 RZP ' + (r.step ? '+' + r.s : r.max) : ' \u00b7 no RZP');
@@ -8097,6 +8190,7 @@ function RzpStage({ r, eoTop, off, onTrg, wMax = 7, sMax = 2 }){
         {r.step
           ? <Slider label="Moves in step" value={r.s} max={sMax} color="var(--rzp)" plus onChange={r.setS}/>
           : <Slider label="Max moves" value={r.max} max={wMax} color="var(--rzp)" onChange={r.setMax}/>}
+        <Check on={r.before} onChange={r.setBefore}>NISS before step</Check>
         <Check on={r.niss} onChange={r.setNiss}>NISS during step</Check>
         {onTrg && r.trgE && <Opener label="Triggers" count={r.trgE.filter(Boolean).length + '/' + r.trgE.length} onClick={onTrg}/>}
       </div>
@@ -8191,65 +8285,75 @@ function Opener({ label, count, onClick, sw }){
 }
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
-const PREF_VER = 4;
+const PREF_VER = 5;
 const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
-                   famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
-                   seoName:'Slice EO', seoOther:'', misName:'misoriented Slice EO', misOther:'',
-                   drLabel:'bare', rzpOwn:true, rzpComma:false,
+                   famSub:true, famCF:true, xsStyle:'name', eoAx:false, eoAxA:false,
+                   seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
+                   drWord:'sub', drAx:false, rzpOwn:true, comma:true,
+                   net:false, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
                    maxSolF:{ dr:24, xs:24, ps:24, zc:24 } };
 // A recon as written by the settings: one entry per stage line and the finish, with the
 // moves padded when the comments are lined up, then the whole solution if asked for.
-// the DR line's label: 'axis' DR (FB, 4b2,2e), 'sub' DR (4b2,2e), 'bare' 4b2,2e
-const DR_LAB = /^((?:slice fix \u2192 )?DR) \((UD|RL|FB), ([^)]*)\)$/;
-// a DR-Xs slice fix line is written "slice fix, " + the DR label, or the DR label alone
-function drLabel(lab, mode, fixName = true){
+// The separator between the parts of a comment ("DR, 4a1,4e, FB"): a comma, or a space
+// when commas are turned off.  One setting for every recon line.
+const sepOf = f => f.comma === false ? ' ' : ', ';
+// the DR line's label: "DR", the HTR subset, or both (f.drWord: dr / sub / both), and the
+// axis after them if f.drAx: DR, 4a1,4e, FB / 4a1,4e / DR, FB
+const DR_LAB = /^((?:slice fix \u2192 )?DR) \((UD|RL|FB)(?:, ([^)]*))?\)$/;
+// a DR-Xs slice fix line is written "slice fix" + the DR label, or the DR label alone
+function drLabel(lab, f = PREF_DEF){
   const m = DR_LAB.exec(lab);
   if(!m) return null;
-  const pre = m[1] !== 'DR' && fixName ? 'slice fix, ' : '';
-  if(mode === 'axis') return pre + 'DR (' + m[2] + ', ' + m[3] + ')';
-  if(mode === 'sub') return pre + 'DR (' + m[3] + ')';
-  return pre + m[3];
+  const w = f.drWord || 'sub', P = [];
+  if(m[1] !== 'DR' && f.fixName === true) P.push('slice fix');
+  if(w !== 'sub' || !m[3]) P.push('DR');
+  if(w !== 'dr' && m[3]) P.push(m[3]);
+  if(f.drAx) P.push(m[2]);
+  return P.join(sepOf(f));
 }
 // the goal line of DR-Xs, pseudo DR and DR-0cXe, from "pseudo DR (FB, 4b2, layer UD)" (the
 // colour axis, the corner subset, the face the colour points to; DR-0cXe has an axis only).
-// f.famSub writes the subset, f.famCF the colour and face (the axis for DR-0cXe), f.famParen
-// puts them in ( ) instead of after commas.  inv: the step to the goal was played on the
-// inverse, where colour and face trade places, so they are written as the solver sees them.
+// f.famSub writes the subset, f.famCF the colour and face (the axis for DR-0cXe), each after
+// the separator; f.xsStyle 'short' writes a DR-Xs as "4b2-1s".  inv: the step to the goal was
+// played on the inverse, where colour and face trade places, so they are written as the
+// solver sees them.
 const FAM_LAB = /^(DR-[123]s|pseudo DR|DR-0c\d+e) \((UD|RL|FB)(?:, ([0-9][a-z][0-9]*))?(?:, layer (UD|RL|FB))?\)$/;
 function famLabel(lab, f = PREF_DEF, inv = false){
   const m = FAM_LAB.exec(lab);
   if(!m) return null;
   let [, n, ax, sub, face] = m;
   const parts = [];
-  if(f.famSub !== false && sub) parts.push(sub);
+  if(f.famSub !== false && sub){
+    if(f.xsStyle === 'short' && /^DR-[123]s$/.test(n)) n = sub + n.slice(2);
+    else parts.push(sub);
+  }
   if(f.famCF !== false){
     if(face){ if(inv) [ax, face] = [face, ax]; parts.push(ax + '-color', face + '-face'); }
     else parts.push(ax + '-axis');
   }
-  if(!parts.length) return n;
-  return f.famParen !== false ? n + ' (' + parts.join(', ') + ')' : [n, ...parts].join(', ');
+  return [n, ...parts].join(sepOf(f));
 }
 // the slice EO's name (sEO 0s2d / a misoriented one, 4s) and the EO axis of an EO line
 // ("EO (UD)", "EO-0s8d (FB)", "sEO 0s2d (FB, E-slice)", "EO-2s2d (FB→RL)")
+// The slice EO is written by its name and its EO-XsYd (f.seoXsYd): Slice EO, EO-0s4d
 function eoLabel(lab, f = PREF_DEF){
   let L = lab;
-  const sm = /^sEO (\d)s(\d+d.*)$/.exec(L);
+  const sm = /^sEO (\d)s(\d+d)(.*)$/.exec(L);
   if(sm){
     const mis = sm[1] === '4';
-    const nm = mis ? (f.misName === 'other' ? f.misOther : f.misName) : (f.seoName === 'other' ? f.seoOther : f.seoName);
-    L = (nm == null ? 'sEO' : nm) + ' ' + sm[1] + 's' + sm[2];
+    const nm = (mis ? f.misName : f.seoName) || (mis ? 'misoriented Slice EO' : 'Slice EO');
+    L = nm + (f.seoXsYd !== false ? sepOf(f) + 'EO-' + sm[1] + 's' + sm[2] : '') + sm[3];
   }
   const m = /^(.*EO[^()]*?) \(([^()]*)\)$/.exec(L);
   if(!m) return L.trim();
   const base = m[1].trim(), parts = m[2].split(', ');
   if(!/^(UD|RL|FB)(→(UD|RL|FB))?$/.test(parts[0])) return L.trim();
   if(f.eoAx !== true) return base;
-  // eoAxA: "UD-axis" (after a comma); eoAxP: in ( ).  EO (UD), EO, UD, EO, (UD-axis), EO, UD-axis
+  // eoAxA: "UD-axis".  EO, UD / EO, UD-axis
   const P = f.eoAxA ? [parts[0] + '-axis', ...parts.slice(1)] : parts;
-  if(f.eoAxP !== false) return base + (f.eoAxA ? ', (' : ' (') + P.join(', ') + ')';
-  return base + ', ' + P.join(', ');
+  return [base, ...P].join(sepOf(f));
 }
 // a stage line "U (R F')" as its normal and inverse moves
 const mvSides = t => { const n = (t.match(/^[^()]*/) || [''])[0].trim(), i = (t.match(/\(([^()]*)\)/) || [, ''])[1].trim();
@@ -8359,7 +8463,7 @@ function reconParts(q, f = PREF_DEF){
     return [t, r[1], r[2]];
   });
   // without an RZP line the RZP moves open the DR line (the search still went through it)
-  const rzpMode = f.rzpOwn === false ? (f.rzpComma ? 'comma' : 'merge') : 'line';
+  const rzpMode = f.rzpOwn === false ? (f.comma !== false ? 'comma' : 'merge') : 'line';
   if(rzpMode !== 'line'){
     const out = [];
     for(let k = 0; k < rows.length; k++){
@@ -8377,7 +8481,7 @@ function reconParts(q, f = PREF_DEF){
   const parts = rows.map(([mv, lab, n], k) => {
     if(lab == null) return { mv, com: '', stage: 'dr', bare: true };       // "insert"
     const st = n - prev; prev = n;
-    const dl = drLabel(lab, f.drLabel || 'bare', f.fixName === true), fl = famLabel(lab, f, invAt(k));
+    const dl = drLabel(lab, f), fl = famLabel(lab, f, invAt(k));
     const L = dl != null ? dl : fl != null ? fl : eoLabel(lab, f);
     const cn = f.count === 'total' ? '' + n : f.count === 'step' ? '' + st
              : f.count === 'both' ? st + '/' + n : '';
@@ -8422,6 +8526,28 @@ function copyText(txt){
   // the hidden box first: it works inside the click itself, where frames allow it
   viaBox();
   try{ if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(() => {}); }catch(e){}
+}
+// The six standard cube colours, and the cube net: U above F, then L F R B, then D below F
+// (each face as seen from outside, the U face's top row at the back).  fl: the face whose
+// colour each sticker shows (engine order U R F D L B); col: the colour of each face.
+const CUBE_COL = { white:'#f2f2f2', yellow:'#ffd400', green:'#08a045', blue:'#1a5fd0', red:'#d11f2e', orange:'#ff7d0f' };
+const NET_POS = { U:[1,0], L:[0,1], F:[1,1], R:[2,1], B:[3,1], D:[1,2] };
+function CubeNet({ fl, col }){
+  if(!fl) return null;
+  const C0 = col || PREF_DEF.faceCol, ORD = 'URFDLB', s = 11, g = 3, fw = 3 * s;
+  const hex = fi => CUBE_COL[C0[ORD[fi]]] || '#888';
+  const W = 4 * fw + 3 * g, H = 3 * fw + 2 * g;
+  return (
+    <svg className="net" viewBox={'-1 -1 ' + (W + 2) + ' ' + (H + 2)} width={W + 2} height={H + 2} role="img"
+         aria-label="Cube net of the scramble">
+      {ORD.split('').map((f, fi) => { const [cx, cy] = NET_POS[f], x0 = cx * (fw + g), y0 = cy * (fw + g);
+        return (<g key={f}>
+          <rect x={x0 - 1} y={y0 - 1} width={fw + 2} height={fw + 2} rx={2.5} className="net-bg"/>
+          {Array.from({ length: 9 }, (_, k) => (
+            <rect key={k} x={x0 + (k % 3) * s + 0.6} y={y0 + Math.floor(k / 3) * s + 0.6}
+                  width={s - 1.2} height={s - 1.2} rx={1.6} fill={hex(fl[fi * 9 + k])}/>))}
+        </g>); })}
+    </svg>);
 }
 // copied: which of this card's buttons was just used ('recon' or 'sol'), or null
 function SolCard({ q, onCopy, copied, pref }){
@@ -8479,9 +8605,25 @@ export default function DRFinderPlus(){
   const [armSw,setArmSw]=useState(false), [openRzpD,setOpenRzpD]=useState(false);
   const [armMode,setArmMode]=useState('sub7'), [armPct,setArmPct]=useState(30);
   const [armCls,setArmCls]=useState('4c4e');
-  const [armSet,setArmSet]=useState([]);
-  // a custom-rule chip being dragged: its key, where it started, how far it has moved, the cell under it
-  const [armDrag,setArmDrag]=useState(null);           // the custom rule: keys "class|ARM|pairs" that switch      // the class whose switch rule the dialog shows
+  // the custom rule: for each "class|ARM", the fewest pairs at which it switches (it switches
+  // at that many pairs or more), or -1 for never.  The search takes it as the keys
+  // "class|ARM|pairs" that switch.
+  const [armThr,setArmThr]=useState({});
+  const armSet = useMemo(() => { const o = [];
+    for(const [k, n] of Object.entries(armThr)) if(n >= 0) for(let p = n; p <= 12; p++) o.push(k + '|' + p);
+    return o; }, [armThr]);
+  // the thresholds that follow a rule: the fewest pairs from which every (ARM, pairs) of
+  // the table, up to the most pairs, passes it
+  const thrOf = pass => { if(!A) return {};
+    const by = {};
+    for(const [k] of A.SUB7){ const [cls, arm, pr] = k.split('|'); (by[cls + '|' + arm] = by[cls + '|' + arm] || []).push(+pr); }
+    const o = {};
+    for(const [ka, ps] of Object.entries(by)){ ps.sort((x, y) => y - x);
+      let n = -1; for(const p of ps){ if(pass(ka + '|' + p)) n = p; else break; }
+      o[ka] = n; }
+    return o; };
+  // a custom-rule chip being dragged: its key, where it started, how far it has moved, the row under it
+  const [armDrag,setArmDrag]=useState(null);
   // default trigger set: every group up to and including 'R U2 F2 R'
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
@@ -8548,6 +8690,13 @@ export default function DRFinderPlus(){
              if(!v.ver || v.ver < 2){ delete v.htrLine; delete v.fixName; }
              // the misoriented slice EO's default name became the full one
              if(!v.ver || v.ver < 4){ if(v.misName === 'misoriented sEO') v.misName = 'misoriented Slice EO'; }
+             // version 5: one comma setting for every line, the DR label as two choices, no
+             // "other" names
+             if(!v.ver || v.ver < 5){
+               if(v.drLabel){ v.drWord = v.drLabel === 'bare' ? 'sub' : 'both'; v.drAx = v.drLabel === 'axis'; }
+               if(v.seoName === 'other') v.seoName = 'Slice EO';
+               if(v.misName === 'other') v.misName = 'misoriented Slice EO';
+               for(const k of ['drLabel', 'famParen', 'eoAxP', 'rzpComma', 'seoOther', 'misOther']) delete v[k]; }
              // (version 3's own clean-up: later versions keep these choices)
              if(!v.ver || v.ver < 3){ delete v.rzpLine; delete v.label; delete v.famLabel;
                                       delete v.seoName; delete v.eoAx; delete v.eoAxF; }
@@ -8650,7 +8799,17 @@ export default function DRFinderPlus(){
   // DR-0cXe use the DR tab's, and changing it on any tab changes it on all of them
   const eoS = { max: eoMax, setMax: v => setEO(v), niss: nissEO, setNiss: setNissEO,
                 pair: pairEO, setPair: setPairEO, pairMax: pairEOMax, setPairMax: setPairEOMax };
-  const psE = eoS, zcE = eoS;
+  // pseudo DR and DR-0cXe use the DR tab's EO ("Same as DR", the default) or their own
+  const useOwnEo = () => {
+    const [same, setSameRaw] = useState(true);
+    const [o, setO] = useState({ max: 4, niss: true, pair: true, pairMax: 5 });
+    return { same, o, setO, setSame: v => { if(!v) setO({ max: eoMax, niss: nissEO, pair: pairEO, pairMax: pairEOMax }); setSameRaw(v); } };
+  };
+  const psEoX = useOwnEo(), zcEoX = useOwnEo();
+  const eoOf = X => X.same ? eoS : { max: X.o.max, setMax: v => X.setO(o => ({ ...o, max: v })),
+    niss: X.o.niss, setNiss: v => X.setO(o => ({ ...o, niss: v })), pair: X.o.pair, setPair: v => X.setO(o => ({ ...o, pair: v })),
+    pairMax: X.o.pairMax, setPairMax: v => X.setO(o => ({ ...o, pairMax: v })) };
+  const psE = eoOf(psEoX), zcE = eoOf(zcEoX);
 
   // the other families
   const [on,setOn]=useState({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
@@ -8669,6 +8828,7 @@ export default function DRFinderPlus(){
     c(setWaEo, 2); c(setWaRzpS, 2); c(setWaRzp, 4); c(setEfEomRaw, 2); c(setEfRzpS, 2); c(setEfRzpRaw, 4);
     c(setXsSeo, 2); c(setXsRzpS, 2); c(setXsRzp, 4); c(setXsCoMax, 5); c(setXsFixLen, 7); c(setXsFixPlus, 2);
     c(setZcSh, 2); c(setZcDrLen, 8); c(setZcDrPlus, 2); c(setPsEo0, 2); c(setPairEOMax, 5);
+    for(const X of [psEoX, zcEoX]) X.setO(o => ({ ...o, max: Math.min(o.max, 5), pairMax: Math.min(o.pairMax, 5) }));
     for(const [r, w] of [[zcRE, 7], [zcRS, 4], [psRN, 7], [psRZ, 4]]){ c(r.setS, 2); c(r.setMax, w); }
     setLim(o => Object.fromEntries(Object.entries(o).map(([g, v]) => [g, CAP[g] != null ? Math.min(v, CAP[g]) : v])));
   }, [P1]);
@@ -8704,6 +8864,7 @@ export default function DRFinderPlus(){
     zcRE.reset(); zcRS.reset(); setZcOpenE(true); setZcOpenS(true);
     setZcDrMode('plus'); setZcDrLen(6); setZcDrPlus(2); setZcDrSep(true);
     psRN.reset(); psRZ.reset(); setPsLaneN(true); setPsLaneZ(true); setPsOpenN(true); setPsOpenZ(true);
+    psEoX.setSame(true); zcEoX.setSame(true);
     setNissEO(true); setRzpBefore(true); setRzpDuring(false);
     setPairEO(true); setPairEOMax(5); setTrg(TRG_DEF()); setUseRZP(true); setEoFree(true); setEdh(true); setWrongAxis(true); setEfEomRaw(1); setEfRzpRaw(2); setEfTrg(EF_DEF());
     setOn({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
@@ -8714,7 +8875,7 @@ export default function DRFinderPlus(){
   const SV = {
     eoMax:[eoMax,setEoMax], rzpMax:[rzpMax,setRzpMax], drMax:[drMax,setDrMax], waEo:[waEo,setWaEo], waRzp:[waRzp,setWaRzp],
     nissEO:[nissEO,setNissEO], rzpBefore:[rzpBefore,setRzpBefore], rzpDuring:[rzpDuring,setRzpDuring], trg:[trg,setTrg],
-    armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct], armSet:[armSet,setArmSet],
+    armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct], armThr:[armThr,setArmThr],
     subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
     fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
@@ -8729,13 +8890,16 @@ export default function DRFinderPlus(){
     efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
     eoFree:[eoFree,setEoFree], edh:[edh,setEdh], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
     efEom:[efEom,setEfEomRaw], efRzp:[efRzp,setEfRzpRaw], efTrg:[efTrg,setEfTrg], pairEO:[pairEO,setPairEO],
-    pairEOMax:[pairEOMax,setPairEOMax], on:[on,setOn], lim:[lim,setLim] };
+    pairEOMax:[pairEOMax,setPairEOMax], on:[on,setOn], lim:[lim,setLim],
+    psEoSame:[psEoX.same,psEoX.setSame], psEoOwn:[psEoX.o,psEoX.setO], zcEoSame:[zcEoX.same,zcEoX.setSame], zcEoOwn:[zcEoX.o,zcEoX.setO] };
   const SH = { zcRE, zcRS, psRN, psRZ };
   const snapNow = () => { const o = {};
     for(const [k, [v]] of Object.entries(SV)) o[k] = v;
     for(const [k, h] of Object.entries(SH)) o['h_' + k] = h.snap();
     return o; };
   const loadSnap = v => { if(!v || typeof v !== 'object') return;
+    // a custom rule kept before the thresholds (a list of keys): read as thresholds
+    if(Array.isArray(v.armSet) && !v.armThr && v.armSet.length){ const S = new Set(v.armSet); v = { ...v, armThr: thrOf(k => S.has(k)) }; }
     for(const [k, [, set]] of Object.entries(SV)) if(k in v && v[k] !== undefined) set(v[k]);
     for(const [k, h] of Object.entries(SH)) if(v['h_' + k]) h.load(v['h_' + k]); };
   const snapJ = JSON.stringify(snapNow());
@@ -8918,16 +9082,19 @@ export default function DRFinderPlus(){
     let jobT = {}; try{ jobT = JSON.parse(localStorage.getItem('drfp-jobt') || '{}') || {}; }catch(e){}
     const estOf = j => jobT[jk(j)] != null ? jobT[jk(j)] : j.w * 2;
     etaRef.current = { jobs, i: 0, f: 0, t: Date.now(), estOf };
-    // the jobs run lane by lane (see laneOf): the lanes side by side, each one's jobs in
-    // order (a family's finishing after its search); the bar adds up every job's share
+    // DR comes first: its three axes run before anything else starts, so the DR results are
+    // out as soon as they can be (the other lanes would otherwise share the device with it).
+    // After that the jobs run lane by lane (see laneOf): the lanes side by side, each one's
+    // jobs in order (a family's finishing after its search); the bar adds up every job's share
     const kindOf = j => j.k === 'DR' ? 'dr' : (j.k === 'feFin' || XS.includes(j.g)) ? 'xs'
                       : (j.k === 'zcFin' || ZC.includes(j.g)) ? 'zc' : 'ps';
     const fr = jobs.map(() => 0);
     const bar = () => setPct(Math.min(100, jobs.reduce((t, j, i) => t + j.w * fr[i], 0) * 100 / W));
-    const laneJobs = new Map();
-    jobs.forEach((j, ji) => { const l = laneOf(kindOf(j)); if(!laneJobs.has(l)) laneJobs.set(l, []); laneJobs.get(l).push([ji, j]); });
+    const laneJobs = new Map(), drList = [];
+    jobs.forEach((j, ji) => { if(j.k === 'DR'){ drList.push([ji, j]); return; }
+      const l = laneOf(kindOf(j)); if(!laneJobs.has(l)) laneJobs.set(l, []); laneJobs.get(l).push([ji, j]); });
     let failed = false;
-    await Promise.all([...laneJobs.entries()].map(async ([L, list]) => {
+    const runLane = async ([L, list]) => {
       const call = (op, a, onP, onF) => callEngine(op, a, onP, onF, L);
       for(const [ji, j] of list){
         if(stopRef.current || failed) return;
@@ -8958,7 +9125,7 @@ export default function DRFinderPlus(){
                                      l => { setBusy(l); }, inJob);
             out['__d_' + j.g] = limE[j.g];                    // how deep this family was searched
             if(part && res && res[j.g]){
-              if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp']);
+              if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp', '__ffCap']);
               if(ZC.includes(j.g) && zcKeep) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp']);
             }
             setRes({...out});
@@ -8978,7 +9145,7 @@ export default function DRFinderPlus(){
             setBusy('finishing DR-Xs');
             const fin = await call('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx,
                                        lists: Object.fromEntries(XS.map(g => [g, xsKeep ? out[g].list
-                                         : out[g].list.map(({ __ff, __fp, ...x }) => x)])) },
+                                         : out[g].list.map(({ __ff, __fp, __ffCap, ...x }) => x)])) },
                                      l => { setBusy(l); }, inJob);
             for(const g of XS) out[g] = { ...out[g], list: fin[g] };
             out.__xsQt = JSON.stringify([qtXs, xsFx]);
@@ -8991,7 +9158,9 @@ export default function DRFinderPlus(){
           jobT[k] = jobT[k] != null ? 0.5 * jobT[k] + 0.5 * sec : sec;
           try{ localStorage.setItem('drfp-jobt', JSON.stringify(jobT)); }catch(e){} }
       }
-    }));
+    };
+    if(drList.length) await runLane([laneOf('dr'), drList]);
+    if(!stopRef.current && !failed) await Promise.all([...laneJobs.entries()].map(runLane));
     if(stopRef.current){
       // stopped between the DR axes: what was found so far is still shown
       if(parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
@@ -9135,7 +9304,7 @@ export default function DRFinderPlus(){
   const drTries = [drLimR, drOpen, { ...drOpen, useRZP: false }];
   const xsTries = [xsSet, { ...xsSet, rzpStep: false, rzp: 20, rzpNiss: true, drStep: false,
                             trg: ALLT(TRG.length), feTrg: ALLT(A ? A.XS_FE_TRIGGERS.length : 0) }];
-  const laneOpen = L => ({ ...L, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length) });
+  const laneOpen = L => ({ ...L, rzpStep: false, rzp: 20, rzpNiss: true, rzpBefore: true, trg: ALLT(TRG.length) });
   const psOpenR = { ...psSet, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length),
                     lanes: { n: laneOpen(psSet.lanes.n), z: laneOpen(psSet.lanes.z) } };
   const psTries = [psSet, psOpenR, { ...psOpenR, rzpOn: false, lanes: { n: { ...psOpenR.lanes.n, rzpOn: false }, z: { ...psOpenR.lanes.z, rzpOn: false } } }];
@@ -9340,7 +9509,9 @@ export default function DRFinderPlus(){
   // shown, since the finish search is bounded by it and a +1 list would not be complete
   // worked out with the search (it takes a few seconds), for the EO settings of that search
   const psR = res && res.pseudo && res.pseudo.route;
-  const psRoute = psR ? psR.val : null;
+  // one best per way in (n: EO, z: EO-0s8d); a result from before the split is the EO one
+  const psBy = !psR || !psR.val ? {} : psR.val.lines ? { n: psR.val } : psR.val;
+  const psRoute = psBy.n || psBy.z || null;
   const psStale = !!psR && psR.key !== JSON.stringify(psSet);
   const xsCoWas = res && res.__xsCo ? JSON.parse(res.__xsCo) : null;
   const xsCoStale = !!xsCoWas && !xsCoWas.all && xsCoOn
@@ -9393,29 +9564,37 @@ export default function DRFinderPlus(){
   const zcSearched = resScr === scr && ZC_GOALS.some(g => on[g] && res && res[g]);
   const zcDone = resScr === scr && ZC_GOALS.every(g => !on[g] || (res && res[g]));
   // with the route on, the EO / Shiftable EO -> DR-0cXe reading of each row, best first
+  // the stickers of the scramble typed in, for the cube net
+  const netFl = useMemo(() => { try{ return A && pref.net ? A.facelets(scr) : null; }catch(e){ return null; } }, [A, scr, pref.net]);
+  // each way in (EO, Shiftable EO) on its own: { e: group, s: group }
   const zcRoute = useMemo(() => {
     if(!A || !res || !zcOnR || resScr !== scr) return null;
-    const all = [];
+    const out = {};
     // once the finishing has run, the rows with a finish (DR step + optimal finish)
     const fin = ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
-    for(const g of ZC_GOALS){
-      if(!on[g] || !res[g]) continue;
-      for(const x of res[g].list){
-        if(x.len > lim[g]) continue;
-        let r = null;
-        try{ r = A.zcRead({ ...x, goal: g }, resScr, zcSet); }catch(e){}
-        if(!r) continue;
-        if(fin){ if(x.__zf) all.push({ ...x.__zf, eo: r.eo, kind: r.kind }); }
-        else all.push(r);
+    for(const [l, st] of [['e', { ...zcSet, shOn: false }], ['s', { ...zcSet, eoOn: false }]]){
+      if(l === 'e' ? !zcEoOn : !zcShOn) continue;
+      const all = [];
+      for(const g of ZC_GOALS){
+        if(!on[g] || !res[g]) continue;
+        for(const x of res[g].list){
+          if(x.len > lim[g]) continue;
+          let r = null;
+          try{ r = A.zcRead({ ...x, goal: g }, resScr, st); }catch(e){}
+          if(!r) continue;
+          if(fin){ const f = x.__zf && x.__zf.lanes ? x.__zf[l] : null; if(f) all.push({ ...f, eo: r.eo, kind: r.kind }); }
+          else all.push(r);
+        }
       }
+      // with "Prefer triggers", the solutions whose DR step ends in a trigger come first
+      const hasT = zcDrTrig && all.some(q => q.trig);
+      const use = hasT ? all.filter(q => q.trig) : all;
+      use.sort((u, v) => u.total - v.total || u.eo - v.eo);
+      const b = use.length ? use[0].total : 0;
+      out[l] = { all: use, best: b, opt: use.filter(q => q.total === b), plus: use.filter(q => q.total === b + 1) };
     }
-    // with "Prefer triggers", the solutions whose DR step ends in a trigger come first
-    const hasT = zcDrTrig && all.some(q => q.trig);
-    const use = hasT ? all.filter(q => q.trig) : all;
-    use.sort((u, v) => u.total - v.total || u.eo - v.eo);
-    const b = use.length ? use[0].total : 0;
-    return { all: use, best: b, opt: use.filter(q => q.total === b), plus: use.filter(q => q.total === b + 1) };
-  }, [res, A, resScr, scr, zcOnR, zcKey, on, lim, zcDrTrig]);
+    return out;
+  }, [res, A, resScr, scr, zcOnR, zcKey, on, lim, zcDrTrig, zcEoOn, zcShOn]);
   const zcBest = (() => {
     if(!zcSearched) return null;
     const all = ZC_GOALS.filter(g => on[g] && res[g])
@@ -9426,31 +9605,32 @@ export default function DRFinderPlus(){
   })();
   // the DR search goes one axis at a time; while it runs the DR lists are partial
   const drPartial = !!busy && busy.startsWith('searching DR \u2014');
-  const xs = (() => {
-    const all = [];
-    // from one RZP-Xs: only the rows up to its shortest + span (rows read through it)
+  // each way in on its own: s (Slice EO -> RZP-Xs) and c (CO first)
+  const xsBy = (() => {
     const xsRows = xsSearched && A ? listOf(XS_GOALS) : [];
-    const xsSp = spanOfF('xs');
-    const xsUse = xsSp == null || !xsOnR ? xsRows
-      : A.spanKeep(xsRows, x => x.__xr ? A.prefixKey(x.__xr.lines.slice(0, 2)) : 'x' + A.fmt(x), x => x.len, xsSp);
-    for(const x of xsUse){
-      const f = x.__ff;
-      if(!f) continue;
-      const xl = famRowLab(x);
-      const r = x.__xr;
-      all.push({
-        coFirst: !r && !!x.__co,
-        lines: (r ? [r.lines[0], r.lines[1], [r.lines[2][0], xl, x.len]] : [[A.fmt(x), xl, x.len]])
-          .concat([[f.fixText || '.', 'slice fix \u2192 DR (' + AX[f.axis] + ', '
-                             + f.sub.name + ',' + f.sub.edges + 'e)', f.drLen]]),
-        finText: f.finText, htrText: f.htrText, restText: f.restText, htrMoves: f.htrMoves,
-        fin: f.lin, lin: f.lin, total: f.total });
+    const grp = all => { all.sort((u, v) => u.total - v.total);
+      const b = all.length ? all[0].total : 0;
+      return { all, best: b, opt: all.filter(q => q.total === b), plus: all.filter(q => q.total === b + 1) }; };
+    const fixLine = f => [f.fixText || '.', 'slice fix \u2192 DR (' + AX[f.axis] + ', '
+                             + f.sub.name + ',' + f.sub.edges + 'e)', f.drLen];
+    const finOf = f => ({ finText: f.finText, htrText: f.htrText, restText: f.restText, htrMoves: f.htrMoves,
+                          fin: f.lin, lin: f.lin, total: f.total });
+    const out = {};
+    if(xsOnR){
+      // from one RZP-Xs: only the rows up to its shortest + span (rows read through it)
+      const xsSp = spanOfF('xs');
+      const rows = xsRows.filter(x => x.__xr);
+      const use = xsSp == null ? rows : A.spanKeep(rows, x => A.prefixKey(x.__xr.lines.slice(0, 2)), x => x.len, xsSp);
+      out.s = grp(use.filter(x => x.__ff).map(x => { const r = x.__xr, f = x.__ff;
+        return { lines: [r.lines[0], r.lines[1], [r.lines[2][0], famRowLab(x), x.len], fixLine(f)], ...finOf(f) }; }));
     }
-    all.sort((u, v) => u.total - v.total);
-    const b = all.length ? all[0].total : 0;
-    return { all, best: b, opt: all.filter(q => q.total === b),
-             plus: all.filter(q => q.total === b + 1) };
+    if(xsCoOn)
+      out.c = grp(xsRows.filter(x => x.__ff && coOf(x)).map(x => { const f = x.__ff;
+        return { coFirst: true, lines: [[A.fmt(x), famRowLab(x), x.len], fixLine(f)], ...finOf(f) }; }));
+    return out;
   })();
+  const xs = xsBy.s && xsBy.s.all.length ? xsBy.s : xsBy.c || xsBy.s || { all: [], best: 0, opt: [], plus: [] };
+  const seoNm = pref.seoName && pref.seoName !== 'other' ? pref.seoName : 'Slice EO';
   const groups = ROUTES.filter(r => r.on).map(r => {
     const all = verb ? verb.filter(r.pick) : [];
     const b = all.length ? all[0].total : 0;
@@ -9554,6 +9734,7 @@ export default function DRFinderPlus(){
                : busy ? <><span>{nmT(busy)}</span><span className="pc">{Math.floor(pct)}%{etaText()}</span></>
                : null}
         </div>
+        {pref.net && A && <div className="scr-net"><CubeNet fl={netFl} col={pref.faceCol}/></div>}
       </div>
 
       <div className="main">
@@ -9677,6 +9858,7 @@ export default function DRFinderPlus(){
           <Branch name="EO" on={zcEoOn} setOn={setZcEoOn}
                   open={zcOpenE} onOpen={()=>setZcOpenE(v=>!v)}>
             <Stage k="eo" name="EO">
+              <Check on={zcEoX.same} onChange={zcEoX.setSame} help="sameEo">Same as DR</Check>
               <Slider label="Max moves" value={zcE.max} max={5} color="var(--eo)" onChange={zcE.setMax}/>
               <Check on={zcE.niss} onChange={zcE.setNiss}>NISS EO</Check>
               <Opener label="Details" count={zcE.pair ? <span className="cnt-s">FB {zcE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('zc')}/>
@@ -9721,6 +9903,7 @@ export default function DRFinderPlus(){
           <Branch name="EO" on={psLaneN} setOn={setPsLaneN}
                   open={psOpenN} onOpen={()=>setPsOpenN(v=>!v)}>
             <Stage k="eo" name="EO">
+              <Check on={psEoX.same} onChange={psEoX.setSame} help="sameEo">Same as DR</Check>
               <Slider label="Max moves" value={psE.max} max={5} color="var(--eo)" onChange={psE.setMax}/>
               <Check on={psE.niss} onChange={psE.setNiss}>NISS EO</Check>
               <Opener label="Details" count={psE.pair ? <span className="cnt-s">FB {psE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ps')}/>
@@ -9775,24 +9958,30 @@ export default function DRFinderPlus(){
                      msg={busy && (!raw || raw.list.length === 0 || drPartial) ? 'Searching\u2026'
                           : raw ? (drStale && staleNote ? 'Settings changed since the search.' : 'No solution') : 'Not searched'}/>)}
 
-          {xsOn && (xs.all.length
-            ? <Best id="xs" name="DR-Xs" g={xs} stale={xsStale && staleNote}/>
-            : <Empty name="DR-Xs" msg={busy && !xsFinished ? 'Searching\u2026'
-                                      : !xsSearched ? 'Not searched' : 'No solution'}/>)}
+          {/* each family's ways in on their own, like DR's routes */}
+          {xsOn && [['s', xsOnR, 'DR-Xs from ' + seoNm], ['c', xsCoOn, 'DR-Xs from CO']].map(([l, o, nm]) => o && (
+            xsBy[l] && xsBy[l].all.length
+            ? <Best key={l} id={'xs' + l} name={nm} g={xsBy[l]} stale={xsStale && staleNote}/>
+            : <Empty key={l} name={nm} msg={busy && !xsFinished ? 'Searching\u2026'
+                                      : !xsSearched ? 'Not searched' : 'No solution'}/>))}
 
-          {on.pseudo && (psRoute && !(capOf('ps') && psRoute.total > capOf('ps'))
-            ? <section className="rcard">
-                <div className="rcard-hd"><h2>{nmT('pseudo DR')}</h2>
-                  <span className="best"><b>{psRoute.total}</b> moves</span></div>
+          {on.pseudo && [['n', psLaneN, 'pseudo DR from EO'], ['z', psLaneZ, 'pseudo DR from EO-0s8d']].map(([l, o, nm]) => {
+            if(!o) return null;
+            const q = psBy[l];
+            return q && !(capOf('ps') && q.total > capOf('ps'))
+            ? <section className="rcard" key={l}>
+                <div className="rcard-hd"><h2>{nmT(nm)}</h2>
+                  <span className="best"><b>{q.total}</b> moves</span></div>
                 {psStale && staleNote && <p className="stat">Settings changed since the search.</p>}
-                <SolCard pref={prefR} q={psRoute} onCopy={k => copyQ('ps', psRoute, k)} copied={cpOf('ps')}/>
+                <SolCard pref={prefR} q={q} onCopy={k => copyQ('ps' + l, q, k)} copied={cpOf('ps' + l)}/>
               </section>
-            : <Empty name="pseudo DR" msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
-                                          : psRoute ? overMsg(capOf('ps')) : 'No solution'}/>)}
+            : <Empty key={l} name={nm} msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
+                                          : q ? overMsg(capOf('ps')) : 'No solution'}/>; })}
 
-          {zcOn && zcOnR && (zcRoute && zcRoute.all.length
-            ? <Best id="zc" name="DR-0cXe" g={zcRoute} stale={zcStale && staleNote}/>
-            : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
+          {zcOn && zcOnR && [['e', zcEoOn, 'DR-0cXe from EO'], ['s', zcShOn, 'DR-0cXe from Shiftable EO']].map(([l, o, nm]) => o && (
+            zcRoute && zcRoute[l] && zcRoute[l].all.length
+            ? <Best key={l} id={'zc' + l} name={nm} g={zcRoute[l]} stale={zcStale && staleNote}/>
+            : <Empty key={l} name={nm} msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>))}
           {zcOn && !zcOnR && (zcBest
             ? <section className="rcard">
                 <div className="rcard-hd"><h2>DR-0cXe</h2>
@@ -9838,9 +10027,9 @@ export default function DRFinderPlus(){
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Names')}>
                 <span className="pg-n">Names</span><span className="pg-d">Other names for DR-Xs, pseudo DR, Slice EO and misoriented Slice EO</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Recon')}>
-                <span className="pg-n">Recon</span><span className="pg-d">How the recon is written: comments, counts, labels, RZP, layout</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+                <span className="pg-n">Recon</span><span className="pg-d">How the recon is written: commas, counts, labels, RZP, layout</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Display')}>
-                <span className="pg-n">Display</span><span className="pg-d">(?) notes, theme, text and object size, columns</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+                <span className="pg-n">Display</span><span className="pg-d">(?) notes, theme, text and object size, columns, cube net and colours</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Search')}>
                 <span className="pg-n">Search</span><span className="pg-d">Step limits +1</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
             </div>)}
@@ -9853,23 +10042,18 @@ export default function DRFinderPlus(){
                    options={NAME_OPTS.ps.map(n => [n, n])}/></div>
             <div className="prow"><span>Slice EO</span>
               <Seg small inline value={pref.seoName} onChange={v=>setPref({ seoName: v })}
-                   options={[['Slice EO','Slice EO'],['sEO','sEO'],['other','other']]}/></div>
-            <div className={'prow sub-set' + (pref.seoName === 'other' ? '' : ' dis')}><span>other</span>
-              <input type="text" className="pin wide" value={pref.seoOther || ''} aria-label="Slice EO name"
-                     onChange={e=>setPref({ seoOther: e.target.value })}/></div>
+                   options={[['Slice EO','Slice EO'],['sEO','sEO']]}/></div>
             <div className="prow"><span>misoriented Slice EO</span>
               <Seg small inline value={pref.misName} onChange={v=>setPref({ misName: v })}
                    options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
-                             ['mis-sEO','mis-sEO'],['other','other']]}/></div>
-            <div className={'prow sub-set' + (pref.misName === 'other' ? '' : ' dis')}><span>other</span>
-              <input type="text" className="pin wide" value={pref.misOther || ''} aria-label="Misoriented slice EO name"
-                     onChange={e=>setPref({ misOther: e.target.value })}/></div>
+                             ['mis-sEO','mis-sEO']]}/></div>
             </>)}
             {prefPage === 'Recon' && (<>
             <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
             <div className="prow"><span>Comment mark</span>
               <input type="text" className="pin" value={pref.mark} maxLength={4}
                      onChange={e=>setPref({ mark: e.target.value })}/></div>
+            <Check on={pref.comma !== false} onChange={v=>setPref({ comma: v })} help="comma">Commas between the parts</Check>
             <div className="prow"><span>Move count</span>
               <Seg small inline value={pref.count} onChange={v=>setPref({ count: v })}
                    options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/></div>
@@ -9884,27 +10068,30 @@ export default function DRFinderPlus(){
             <h4>EO</h4>
             <Check on={pref.eoAx === true} onChange={v=>setPref({ eoAx: v })}>Write the EO axis</Check>
             <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
-              <Check on={pref.eoAxP !== false} onChange={v=>setPref({ eoAxP: v })}>In ( )</Check>
               <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check>
               <p className="fam-ex"><code>{eoLabel('EO (UD)', { ...pref, eoAx: true })}</code></p>
             </div>
+            <Check on={pref.seoXsYd !== false} onChange={v=>setPref({ seoXsYd: v })}>Slice EO: write the EO-XsYd</Check>
+            <p className="fam-ex"><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code></p>
             <h4>RZP</h4>
-            <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })}>RZP on its own line</Check>
-            <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
-              <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })}>Comma after the RZP</Check></div>
+            <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
 
             <h4>DR</h4>
-            <div className="prow"><span>DR label</span>
-              <Seg small inline value={pref.drLabel} onChange={v=>setPref({ drLabel: v })}
-                   options={[['axis','DR (FB, 4b2,2e)'],['sub','DR (4b2,2e)'],['bare','4b2,2e']]}/></div>
+            <div className="prow"><span>Write</span>
+              <Seg small inline value={pref.drWord || 'sub'} onChange={v=>setPref({ drWord: v })}
+                   options={[['dr','DR'],['sub','HTR subset'],['both','both']]}/></div>
+            <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
+            <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
             <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
 
             <h4>{nmT('DR-Xs / pseudo DR / DR-0cXe')}</h4>
             <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
             <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
-            <div className={'sub-set' + (pref.famSub === false && pref.famCF === false ? ' dis' : '')}>
-              <Check on={pref.famParen !== false} onChange={v=>setPref({ famParen: v })}>In ( )</Check></div>
-            <p className="fam-ex"><code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
+            <div className={'prow' + (pref.famSub === false ? ' dis' : '')}><span>{nmT('DR-Xs')}</span>
+              <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setPref({ xsStyle: v })}
+                   options={[['name','DR-1s' + sepOf(pref) + '4b2'],['short','4b2-1s']]}/></div>
+            <p className="fam-ex"><code>{famLabel('DR-1s (FB, 4b2, layer UD)', pref)}</code><br/>
+              <code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
 
             <h4>Layout</h4>
             <Check on={pref.align} onChange={v=>setPref({ align: v })}>Line up the comments</Check>
@@ -9941,6 +10128,21 @@ export default function DRFinderPlus(){
             <div className="prow"><span>Layout</span>
               <Seg small inline value={pref.layout} onChange={v=>setPref({ layout: v })}
                    options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
+
+            <h4>Cube</h4>
+            <Check on={!!pref.net} onChange={v=>setPref({ net: v })}>Show the cube net</Check>
+            <div className="prow"><span>Colours</span>
+              <button type="button" className="ghost" onClick={()=>setPref({ faceCol: { ...PREF_DEF.faceCol } })}>Default</button></div>
+            {'UFRLBD'.split('').map(fc => {
+              const cur = (pref.faceCol || PREF_DEF.faceCol)[fc];
+              return (<div className="prow" key={fc}><span>{fc}</span>
+                <span className="swr" role="radiogroup" aria-label={fc + ' face colour'}>
+                  {Object.keys(CUBE_COL).map(c => (
+                    <button type="button" key={c} role="radio" aria-checked={cur === c} aria-label={c}
+                            title={c} className={'sw-c' + (cur === c ? ' on' : '')} style={{ '--sc': CUBE_COL[c] }}
+                            onClick={()=>setPref({ faceCol: { ...(pref.faceCol || PREF_DEF.faceCol), [fc]: c } })}/>))}
+                </span></div>); })}
+            <div className="net-prev"><CubeNet fl={A ? A.facelets('') : null} col={pref.faceCol}/></div>
 
             </>)}
             {prefPage === 'Search' && (<>
@@ -10002,18 +10204,17 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>RZP details</span>
-            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); setArmSet([]); }}>Default</button>
+            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); setArmThr({}); }}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenRzpD(false)}>&times;</button>
           </div>
           <div className="modal-body">
             <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
             <div className={'prow' + (armSw ? '' : ' dis')}><span>Rule</span>
               <Seg small value={armMode} options={[['sub7','sub-7 rate'],['table','table'],['custom','custom']]}
-                   onChange={m => { if(m === 'custom' && !armSet.length && A){
+                   onChange={m => { if(m === 'custom' && !Object.keys(armThr).length && A){
                        // start the custom rule from the rule shown now
-                       const keep = [...A.SUB7].filter(([k, v]) => { const [cls, arm, pr] = k.split('|');
-                         return A.armSwitchOK(cls, { c: +arm[0], e: +arm[1], p: +pr }, armMode, armPct); }).map(([k]) => k);
-                       setArmSet(keep); }
+                       setArmThr(thrOf(k => { const [cls, arm, pr] = k.split('|');
+                         return A.armSwitchOK(cls, { c: +arm[0], e: +arm[1], p: +pr }, armMode, armPct); })); }
                      setArmMode(m); }}/></div>
             <div className={'prow' + (armSw && armMode === 'sub7' ? '' : ' dis')}><span className="chk-l"><span>Sub-7 at least</span><Help k="armPct" name="Sub-7 at least"/></span>
               <span className="zrow">
@@ -10030,49 +10231,60 @@ export default function DRFinderPlus(){
               const cells = A ? [...A.SUB7].filter(([k]) => k.startsWith(cls + '|'))
                 .map(([k, v]) => { const [, arm, pr] = k.split('|'); return { arm, p: +pr, v }; }) : [];
               const pairs = [...new Set(cells.map(c => c.p))].sort((x, y) => y - x);
-              const custom = armMode === 'custom', inSet = new Set(armSet);
+              const custom = armMode === 'custom';
               const passes = c => armMode === 'sub7' ? c.v >= armPct
-                : custom ? inSet.has(cls + '|' + c.arm + '|' + c.p)
                 : (() => { const R = A && A.ARM_RULES[cls]; if(!R) return true;
                            return c.p >= R.all || (R.by[c.p] || []).includes(c.arm); })();
+              const rate = (arm, p) => { const c = cells.find(x => x.arm === arm && x.p === p); return c ? c.v : null; };
+              // custom: each ARM sits in the row of its threshold (it switches at that many pairs
+              // or more), or in "never" below 0 pairs; it is dragged to another row to change it
+              const arms = [...new Set(cells.map(c => c.arm))]
+                .sort((x, y) => Math.max(...cells.filter(c => c.arm === y).map(c => c.v)) - Math.max(...cells.filter(c => c.arm === x).map(c => c.v)));
+              const thr = arm => { const n = armThr[cls + '|' + arm]; return n == null ? -1 : n; };
+              const rows = [...pairs, -1];
+              const setThr = (arm, n) => setArmThr(o => ({ ...o, [cls + '|' + arm]: n }));
+              // the row under the pointer (the dragged chip itself sits under it, so look through it)
+              const rowAt = e => { const td = document.elementsFromPoint(e.clientX, e.clientY)
+                  .find(el => el.matches && el.matches('td[data-thr]'));
+                return td ? +td.dataset.thr : null; };
+              const chip = (arm, at) => { const k = cls + '|' + arm, d = armDrag && armDrag.k === k ? armDrag : null;
+                const v = at >= 0 ? rate(arm, at) : null;
+                return <button type="button" key={arm} className={'arm-c arm-b' + (d && d.moved ? ' drag' : '')}
+                  aria-label={arName(arm) + (at >= 0 ? ', switches at ' + at + ' pairs or more' : ', never switches') + '. Arrow keys move it.'}
+                  style={d && d.moved ? { transform: 'translate(' + d.dx + 'px,' + d.dy + 'px)' } : undefined}
+                  onKeyDown={e => { const r = rows.indexOf(at);
+                    if(e.key === 'ArrowUp' && r > 0){ e.preventDefault(); setThr(arm, rows[r - 1]); }
+                    if(e.key === 'ArrowDown' && r < rows.length - 1){ e.preventDefault(); setThr(arm, rows[r + 1]); } }}
+                  onPointerDown={e => { if(e.button) return; try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){}
+                    setArmDrag({ k, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, over: at }); }}
+                  onPointerMove={e => { if(!d) return; const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+                    setArmDrag({ ...d, dx, dy, moved: d.moved || Math.hypot(dx, dy) > 5, over: rowAt(e) }); }}
+                  onPointerUp={e => { if(!d) return; const to = d.moved ? rowAt(e) : null;
+                    setArmDrag(null); if(to != null && to !== at) setThr(arm, to); }}
+                  onPointerCancel={() => setArmDrag(null)}>{arName(arm)}{v != null && <> <i>{v.toFixed(1)}%</i></>}</button>; };
               return (<div className={armSw ? '' : 'dimmed'}>
-                <h3 className="arm-h">Switch rule {armMode === 'sub7' ? 'at sub-7 \u2265 ' + armPct + '%' : custom ? '(custom: click or drag to move)' : 'by the table'}</h3>
+                <h3 className="arm-h">Switch rule {armMode === 'sub7' ? 'at sub-7 \u2265 ' + armPct + '%' : custom ? '(custom: drag an ARM to the fewest pairs it switches at)' : 'by the table'}</h3>
                 {classes.length > 1 && <Seg small raw value={cls} onChange={setArmCls}
                                             options={classes.map(c => [c, 'DR-' + c])}/>}
+                {custom ? (
+                <table className="arm-t">
+                  <thead><tr><th>pairs</th><th>switches at this many pairs or more</th></tr></thead>
+                  <tbody>{rows.map(pr => (
+                    <tr key={pr}><td>{pr >= 0 ? pr : 'never'}</td>
+                      <td data-thr={pr} className={armDrag && armDrag.moved && armDrag.k.startsWith(cls + '|') && armDrag.over === pr ? 'arm-over' : ''}>
+                        {arms.filter(a => thr(a) === pr).map(a => chip(a, pr))}</td></tr>))}</tbody>
+                </table>) : (
                 <table className="arm-t">
                   <thead><tr><th>pairs</th><th>switch</th><th>do not switch</th></tr></thead>
                   <tbody>{pairs.map(pr => {
                     const row = cells.filter(c => c.p === pr).sort((x, y) => y.v - x.v);
                     const yes = row.filter(passes), no = row.filter(c => !passes(c));
-                    const flip = c => { const k = cls + '|' + c.arm + '|' + c.p;
-                      setArmSet(o => o.includes(k) ? o.filter(x => x !== k) : [...o, k]); };
-                    // the cell of this row under the pointer: 'y' (switch), 'n' (do not switch) or null
-                    // (the dragged chip itself sits under the pointer, so look through it for the cell)
-                    const cellAt = e => { const td = document.elementsFromPoint(e.clientX, e.clientY)
-                        .find(el => el.matches && el.matches('td[data-sw]'));
-                      return td && td.dataset.pr === String(pr) ? td.dataset.sw : null; };
-                    // a chip is clicked or dragged to the other cell of its row; a short move counts as a click
-                    const chip = (c, side) => { const k = cls + '|' + c.arm + '|' + c.p, d = armDrag && armDrag.k === k ? armDrag : null;
-                      return <button type="button" key={c.arm} className={'arm-c arm-b' + (d && d.moved ? ' drag' : '')}
-                        style={d && d.moved ? { transform: 'translate(' + d.dx + 'px,' + d.dy + 'px)' } : undefined}
-                        onClick={e => { if(e.detail === 0) flip(c); }}
-                        onPointerDown={e => { if(e.button) return; try{ e.currentTarget.setPointerCapture(e.pointerId); }catch(_){}
-                          setArmDrag({ k, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, moved: false, over: side }); }}
-                        onPointerMove={e => { if(!d) return; const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
-                          setArmDrag({ ...d, dx, dy, moved: d.moved || Math.hypot(dx, dy) > 5, over: cellAt(e) }); }}
-                        onPointerUp={e => { if(!d) return; const to = d.moved ? cellAt(e) : (side === 'y' ? 'n' : 'y');
-                          setArmDrag(null); if(to && to !== side) flip(c); }}
-                        onPointerCancel={() => setArmDrag(null)}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></button>; };
-                    const list = (l, side) => l.map(c => custom ? chip(c, side)
-                      : <span className="arm-c" key={c.arm}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></span>);
-                    const dragHere = side => armDrag && armDrag.moved && armDrag.over === side
-                      && armDrag.k.split('|')[2] === String(pr) ? ' arm-over' : '';
-                    // in the custom rule every ARM stays listed, so it can be clicked or dragged
+                    const list = l => l.map(c => <span className="arm-c" key={c.arm}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></span>);
                     return (<tr key={pr}><td>{pr}</td>
-                      <td data-sw="y" data-pr={pr} className={dragHere('y')}>{!custom && !no.length ? <b>always</b> : !custom && !yes.length ? <b>never</b> : list(yes, 'y')}</td>
-                      <td data-sw="n" data-pr={pr} className={dragHere('n')}>{custom || (no.length && yes.length) ? list(no, 'n') : ''}</td></tr>);
+                      <td>{!no.length ? <b>always</b> : !yes.length ? <b>never</b> : list(yes)}</td>
+                      <td>{no.length && yes.length ? list(no) : ''}</td></tr>);
                   })}</tbody>
-                </table>
+                </table>)}
                 <p className="note">DR-{cls} after the switch. AR-XcYe: X corners whose DR-colour sticker faces the third axis, Y DR-slice edges in the third axis's slice. % is the chance of a DR in 6 moves or fewer.{armMode === 'table' && !(A && A.ARM_RULES[cls]) ? ' The table has no rule for this class, so it is not cut.' : ''}</p>
               </div>);
             })()}
