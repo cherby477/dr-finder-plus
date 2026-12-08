@@ -5698,7 +5698,42 @@ function zcRead(x, scramble, set){
 // the optimum, as for a DR route: every DR step is tried, each side's last block may
 // meet the finish in every way, and among equal totals the finish with the fewest
 // quarter turns is taken.
-const ZX_DEF = { mode: 'plus', plus: 2, sep: true, len: 6 };
+const ZX_DEF = { mode: 'plus', plus: 2, sep: true, len: 6, trig: true };
+// The DR-0cXe triggers: the move shapes that turn a DR-0cXe into a DR at the end of the DR
+// step, for a DR on axis a (written for a UD DR; any face, any direction of the turns):
+//   0c2e  R U2 F2 U2 R         a side quarter turn, a half turn of a DR face, a half turn of
+//                              a face on the third axis, the same DR face, the same side face
+//   0c4e  R U2 D2 L            a side quarter turn, both DR faces half, the opposite side face
+//   0c8e  R U2 D2 F2 B2 R      a side quarter turn, both DR faces, both third-axis faces, the
+//                              same side face
+// With "Prefer triggers" on, a row's DR steps that end in its class's trigger (on either
+// side) are used when there are any, and a DR-0cXe solution with a trigger is shown before
+// one without, whatever the lengths.
+const ZC_OPP = { U:'D', D:'U', R:'L', L:'R', F:'B', B:'F' };
+function zcTrigTail(goal, seq, a){
+  const ax = m => C.FACE_AXIS[m[0]], half = m => m[1] === '2', qt = m => !half(m);
+  const n = seq.length, t = k => seq[n - k];
+  const isSide = m => ax(m) !== a && qt(m);
+  if(goal === '0c4e' && n >= 4){
+    const [q1, h1, h2, q2] = [t(4), t(3), t(2), t(1)];
+    if(isSide(q1) && isSide(q2) && ZC_OPP[q1[0]] === q2[0] && half(h1) && half(h2)
+       && ax(h1) === a && ax(h2) === a && h1[0] !== h2[0]) return true;
+  }
+  if(goal === '0c2e' && n >= 5){
+    const [q1, h1, g, h2, q2] = [t(5), t(4), t(3), t(2), t(1)];
+    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && half(h1) && half(h2) && h1[0] === h2[0] && ax(h1) === a
+       && half(g) && ax(g) !== a && ax(g) !== ax(q1)) return true;
+  }
+  if(goal === '0c8e' && n >= 6){
+    const [q1, a1, a2, b1, b2, q2] = [t(6), t(5), t(4), t(3), t(2), t(1)];
+    const third = m => ax(m) !== a && ax(m) !== ax(q1);
+    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && [a1, a2, b1, b2].every(half)
+       && ax(a1) === a && ax(a2) === a && a1[0] !== a2[0] && third(b1) && third(b2) && b1[0] !== b2[0]) return true;
+  }
+  return false;
+}
+// a DR step (y.nm, y.im on axis y.axis) ending in the trigger on either side
+const zcTrig = (goal, y) => zcTrigTail(goal, y.nm, y.axis) || zcTrigTail(goal, y.im, y.axis);
 // the variants of a sequence's last block that differ from it by DR moves of axis dra:
 // a half turn on any face of the block, or any turn when the block is on the DR axis
 function blockVariants(seq, dra){
@@ -5771,6 +5806,12 @@ function zcPool(x, scramble, fx = ZX_DEF){
       list = list.filter(y => y.len <= (fx.sep ? top[y.side] : gmin) + fx.plus);
     }
   }
+  // prefer the DR steps that end in a trigger, when there are any
+  let trig = false;
+  if(fx.trig !== false && x.goal){
+    const tl = list.filter(y => zcTrig(x.goal, y));
+    if(tl.length){ list = tl; trig = true; }
+  }
   // one entry per DR step; its last-block variants are opened only when the step can
   // still reach the target.  A variant changes at most the moves of the two last blocks,
   // so its total is at least the step's bound less twice their length.
@@ -5786,7 +5827,7 @@ function zcPool(x, scramble, fx = ZX_DEF){
     pool.push({ y, N, I, lb: D + S.finishLB(dom) - 2 * (blkLen(N) + blkLen(I)), k: pool.length });
   }
   pool.sort((u, v) => u.lb - v.lb || u.k - v.k);
-  return (x.__zp = { key: fk, X0, pool, lb: pool.length ? pool[0].lb : 99 });
+  return (x.__zp = { key: fk, X0, pool, trig, lb: pool.length ? pool[0].lb : 99 });
 }
 // cap: only a total of at most cap is wanted; null when the row cannot get there
 // ---- the optimal from one row picked in All results ----
@@ -5918,7 +5959,7 @@ function zcFinish(x, scramble, set, fx = ZX_DEF, qt = null, cap = Infinity){
                  set.rowLab, x.nm.length + x.im.length]] }
     : zcRead(x, scramble, set);
   if(!r0){ delete x.__zp; return (x.__zf = null); }
-  const { pool, X0 } = zcPool(x, scramble, fx);
+  const { pool, X0, trig } = zcPool(x, scramble, fx);
   let best = null;
   const open = st => {
     const out = [];
@@ -5965,7 +6006,7 @@ function zcFinish(x, scramble, set, fx = ZX_DEF, qt = null, cap = Infinity){
   editLines(lines, x.nm.concat(y.nm), e.en, false);
   editLines(lines, x.im.concat(y.im), e.ei, true);
   const fw = finWrite(best.hf, lines[lines.length - 1][0].startsWith('('));
-  return (x.__zf = { total: best.total, lin: best.lin, qt: best.qt, lines, finText: fw.finText,
+  return (x.__zf = { total: best.total, lin: best.lin, qt: best.qt, lines, trig, finText: fw.finText,
                      htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen,
                      fin: best.hf.nm.concat(best.hf.fin, C.invertSeq(best.hf.im)) });
 }
@@ -6849,18 +6890,22 @@ function __drJob(A, op, a, prog){
     const N = Math.max(1, rows.length);
     rows.forEach((r, j) => {
       if(j % 5 === 0) prog('finishing DR-0cXe \u2014 DR steps ' + j + ' / ' + rows.length, 0.4 * j / N);
-      try{ r.ord = A.zcPool(r.xg, a.scr, fx).lb; }catch(e){ r.ord = 99; }
+      try{ const P = A.zcPool(r.xg, a.scr, fx); r.ord = P.lb; r.trig = P.trig; }catch(e){ r.ord = 99; r.trig = false; }
     });
-    rows.sort((u, v) => u.ord - v.ord);
-    let best = Infinity;
+    // rows with a trigger first (they are shown first), each group with its own bound
+    rows.sort((u, v) => (v.trig - u.trig) || u.ord - v.ord);
+    let best = Infinity, bestT = Infinity;
     rows.forEach((r, j) => {
       if(j % 5 === 0) prog('finishing DR-0cXe \u2014 ' + j + ' / ' + rows.length, 0.4 + 0.6 * j / N);
       let f = r.x.__zf !== undefined ? r.x.__zf : null;     // kept from an earlier search
-      if(r.ord <= best + 1){
-        try{ f = A.zcFinish(r.xg, a.scr, a.set, fx, a.qt, best + 1); }catch(e){ f = null; }
+      // a row without a trigger only matters while no trigger solution was found
+      const bd = r.trig ? bestT : (bestT < Infinity ? -1 : best);
+      if(r.ord <= bd + 1){
+        try{ f = A.zcFinish(r.xg, a.scr, a.set, fx, a.qt, bd + 1); }catch(e){ f = null; }
       }
       r.x.__zf = f;
       if(f && f.total < best) best = f.total;
+      if(f && f.trig && f.total < bestT) bestT = f.total;
     });
     prog(null, 1);
     return a.lists;
@@ -7449,6 +7494,7 @@ const HELP = {
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
+  zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R\n0c4e: R U2 D2 L\n0c8e: R U2 D2 F2 B2 R"],
   eoDet: ["FB-type EO: set a separate move limit for EOs that end with opposite quarter turns (F B and the like)."],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
   rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
@@ -7493,6 +7539,7 @@ const HELP_JA = {
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
+  zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
   eoDet: "FB型の EO: 対面のQT（F Bなど）で終わるEOの手数の上限を別に設定できます。",
   rzp: 'EO の終わりからトリガーまで。whole solution は RZP の終わりまでの解全体の手数、per step は RZP だけの手数を制限します。',
   rzpBefore: 'EO が終わった側と反対の側から RZP を始めてよいことにします。',
@@ -8105,7 +8152,8 @@ export default function DRFinderPlus(){
   // the DR step after a DR-0cXe: at most n moves, or the shortest + n
   const [zcDrMode,setZcDrMode]=useState('plus'), [zcDrLen,setZcDrLen]=useState(6);
   const [zcDrPlus,setZcDrPlus]=useState(2), [zcDrSep,setZcDrSep]=useState(true);
-  const zcFx = { mode: zcDrMode, len: zcDrLen, plus: zcDrPlus, sep: zcDrSep };
+  const [zcDrTrig,setZcDrTrig]=useState(true);     // prefer DR steps that end in a DR-0cXe trigger
+  const zcFx = { mode: zcDrMode, len: zcDrLen, plus: zcDrPlus, sep: zcDrSep, trig: zcDrTrig };
   const [openPs,setOpenPs]=useState(true);
   // pseudo DR: two ways in (EO, EO-0s8d), each with its own switch and RZP
   const psRN = useRzp(RZP_DEF, TRG_DEF), psRZ = useRzp(RZP_DEF, TRG_DEF);
@@ -8221,7 +8269,7 @@ export default function DRFinderPlus(){
     fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
     zcShOn:[zcShOn,setZcShOn], zcSh:[zcSh,setZcSh], zcShNiss:[zcShNiss,setZcShNiss], zcDrMode:[zcDrMode,setZcDrMode],
-    zcDrLen:[zcDrLen,setZcDrLen], zcDrPlus:[zcDrPlus,setZcDrPlus], zcDrSep:[zcDrSep,setZcDrSep],
+    zcDrLen:[zcDrLen,setZcDrLen], zcDrPlus:[zcDrPlus,setZcDrPlus], zcDrSep:[zcDrSep,setZcDrSep], zcDrTrig:[zcDrTrig,setZcDrTrig],
     psLaneN:[psLaneN,setPsLaneN], psLaneZ:[psLaneZ,setPsLaneZ], xsOnR:[xsOnR,setXsOnR], xsCoOn:[xsCoOn,setXsCoOn],
     xsCoMax:[xsCoMax,setXsCoMax], xsCoNiss:[xsCoNiss,setXsCoNiss], xsFixMode:[xsFixMode,setXsFixMode],
     xsFixLen:[xsFixLen,setXsFixLen], xsFixPlus:[xsFixPlus,setXsFixPlus], xsFixSep:[xsFixSep,setXsFixSep], xsSeo:[xsSeo,setXsSeo],
@@ -8870,10 +8918,13 @@ export default function DRFinderPlus(){
         else all.push(r);
       }
     }
-    all.sort((u, v) => u.total - v.total || u.eo - v.eo);
-    const b = all.length ? all[0].total : 0;
-    return { all, best: b, opt: all.filter(q => q.total === b), plus: all.filter(q => q.total === b + 1) };
-  }, [res, A, resScr, scr, zcOnR, zcKey, on, lim]);
+    // with "Prefer triggers", the solutions whose DR step ends in a trigger come first
+    const hasT = zcDrTrig && all.some(q => q.trig);
+    const use = hasT ? all.filter(q => q.trig) : all;
+    use.sort((u, v) => u.total - v.total || u.eo - v.eo);
+    const b = use.length ? use[0].total : 0;
+    return { all: use, best: b, opt: use.filter(q => q.total === b), plus: use.filter(q => q.total === b + 1) };
+  }, [res, A, resScr, scr, zcOnR, zcKey, on, lim, zcDrTrig]);
   const zcBest = (() => {
     if(!zcSearched) return null;
     const all = ZC_GOALS.filter(g => on[g] && res[g])
@@ -9168,6 +9219,7 @@ export default function DRFinderPlus(){
               : <>
                   <Slider label="Moves over the shortest" value={zcDrPlus} max={2} color="var(--dr)" plus onChange={setZcDrPlus}/>
                   <Check on={zcDrSep} onChange={setZcDrSep} help="perSide">Shortest per side (NISS)</Check>
+                  <Check on={zcDrTrig} onChange={setZcDrTrig} help="zcTrig">Prefer triggers</Check>
                 </>}
           </Stage>
           {finStage('zc')}
