@@ -35,7 +35,7 @@ The finish after the DR is the optimal one within the settings. The settings inc
 
 The RZP details can cut the NISS switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule).
 
-The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written, the display, and the search (one more move on every step limit, EO-free past the DR limit, rows finished per family).
+The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written, the display, and the search (one more move on every step limit).
 
 ## Labels
 
@@ -50,8 +50,8 @@ The (?) buttons next to some settings explain them in more detail.
 
 ## Notes
 
-- The DR search goes up to 11 moves as a full search. 12 moves (the default 4a1,4e limit) are searched from short EOs (EO and wrong-axis EO); EO-free readings past the DR limit are searched only with Settings → Search → EO-free past the DR limit.
-- The pseudo DR finish is the best one among a fixed number of candidates, so it is not always optimal (but the same on every device).
+- Everything inside the settings is searched; nothing is cut by time or by a number of rows. Past the DR limit (the default 4a1,4e limit of 12), the DR is searched from the EO, wrong-axis EO and EOM starts.
+- The pseudo DR finish turns the pseudo DR into a DR with up to 4 layer moves, then finishes optimally.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
 ## Source and build

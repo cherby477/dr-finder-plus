@@ -836,6 +836,9 @@ function dinv(z){ const cp=new Int8Array(8), ep=new Int8Array(12);
 // Returns { nm, im, fin, htr } in the domino frame: nm normal-side HTR moves, im
 // inverse-side HTR moves (as written in parentheses), fin the half-turn finish.
 function htrFinish(dom, maxA=4, cap=300, fl, qcap=Infinity){
+  // every route is looked at (no cap on the routes or on one side's length), so the
+  // shortest HTR among the optimal finishes is always found
+  maxA = Infinity; cap = Infinity;
   // The total comes first: the finish is always an optimal DR finish (its length F from
   // the phase-2 solver).  Among the routes of that length, the HTR step (NISS allowed) is
   // the shortest, then a one-sided HTR beats a two-sided one.  A route a (normal), b
@@ -5173,10 +5176,6 @@ function feFinish(x, scramble, goal, fx = FX_DEF, qt = null, cap = Infinity){
 }
 
 const PS_K = 4;
-// how many candidates each pseudo DR finishing pass looks at - counts, not time, so a
-// slower device gives the same answer (on test scrambles every candidate fitted: 55-227)
-const PS_N1 = 400;    // the 3-move finishing pass, best-ranked first
-const PS_N0 = 2000;   // the 1-move ranking pass
 const PS_CAND_MAX = 3000; // candidates kept from the EO-first search
 // ---- pseudo DR reached through an EO ----
 // A pseudo DR (colour a, layer L) shows a normal EO on axis 3-a-L and an EO-0s8d on axis L
@@ -5568,12 +5567,12 @@ function pseudoRoute(list, lim, scramble){
   // bound and a ranking; pass 1: 3 moves, best-ranked first, while the time budget lasts;
   // pass 2: 4 moves for the six best-ranked
   // progress: the passes take about 0.2, 0.4 and 0.1 of the bar, by count or by budget
-  list2.forEach((c, i) => { c.est = i >= PS_N0 ? 99 : tryOne(c, 1, 1);
-    prSet(0.3 + 0.2 * (i + 1) / list2.length); });
+  // Every candidate is finished at the full layer depth: none is left out.  The 1-move
+  // pass only gives a first bound and an order (good ones first make the bound tight
+  // early); each candidate is then asked only to beat the best so far, which loses nothing.
+  list2.forEach((c, i) => { c.est = tryOne(c, 1, 1); prSet(0.3 + 0.2 * (i + 1) / list2.length); });
   const ranked = list2.slice().sort((u, v) => u.est - v.est || u.p - v.p);
-  const n1 = Math.min(ranked.length, PS_N1);
-  for(let i = 0; i < n1; i++){ tryOne(ranked[i], 3); prSet(0.5 + 0.4 * (i + 1) / n1); }
-  ranked.slice(0, 6).forEach((c, i) => { tryOne(c, PS_K); prSet(0.9 + 0.1 * (i + 1) / Math.min(6, ranked.length)); });
+  ranked.forEach((c, i) => { tryOne(c, PS_K); prSet(0.5 + 0.5 * (i + 1) / ranked.length); });
   if(!best) return null;
   const { c, f } = best;
   const seg = (s, t) => {
@@ -6306,9 +6305,7 @@ const BRK = (() => {
     const se0 = new Int8Array(4); for(let i = 0; i < 4; i++) se0[i] = D.ep[8 + i] - 8;
     let best = null, B = cap, nodes = 0, done = true;
     const path = [];
-    // the budget is a node count (budget x 8: about 7 nodes a millisecond were measured, so
-    // about the old milliseconds' worth), so a slower device gives the same answer
-    const maxNodes = budget * 8;
+    const maxNodes = Infinity;   // no cut: every axis-switch finish within the cap is searched
     // DR moves to an HTR (counted at the move that enters it: half turns after that stay
     // in the HTR and belong to the finish), then a DR finish on axis RL or FB
     const run = (a, u, s, m, dep, lf, inH) => {
@@ -7727,7 +7724,6 @@ const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
   limPlus: ["Raises the top of every step's move limit by one (not Finish). Searches with the higher limits can take much longer. When it is turned off, the limits above the old tops come back down."],
-  efDeep: ["Also searches EO-free solutions whose DR is longer than the DR limit (for example a 12-move 4a1,4e). The search takes about twice as long."],
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R\n0c4e: R U2 D2 L\n0c8e: R U2 D2 F2 B2 R"],
@@ -7774,7 +7770,6 @@ const HELP_JA = {
   eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数で、DR・pseudo DR・DR-0cXe で共通です。',
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
   limPlus: "Finish 以外のすべての step で、手数の上限を1つ上げます。上限を上げた探索はかなり遅くなることがあります。OFF に戻すと、元の上限を超えた値は上限まで下がります。",
-  efDeep: "DR の上限を超える DR（例: 12手の 4a1,4e）の EO-free の解も探します。探索に約2倍の時間がかかります。",
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
@@ -8638,7 +8633,7 @@ export default function DRFinderPlus(){
   // needs more than this asks for a new search.
   const drNiss = nissEO || rzpBefore || rzpDuring;
   // (the EO-free EOM is a start too, so EO-free solutions past the depth are found)
-  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree && pref.efDeep ? efEom : -1 };
+  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree ? efEom : -1 };
   const drCover = { d: drDepth, sub: subLimE, niss: drNiss, lims: drLims };
   const drStale = (() => {
     const c = raw && raw.cover; if(!c) return false;
@@ -8770,7 +8765,7 @@ export default function DRFinderPlus(){
           setRes({...out});
         } else if(j.k === 'zcFin'){
           setBusy('finishing DR-0cXe');
-          const fin = await callEngine('zcFin', { scr: scr0, max: pref.zcMax || 120, set: zcSet, fx: zcFx, qt: qtZc,
+          const fin = await callEngine('zcFin', { scr: scr0, max: Infinity, set: zcSet, fx: zcFx, qt: qtZc,
                                      lim: Object.fromEntries(ZC.map(g => [g, lim[g]])),
                                      // a finish kept from the last time would be reused as it is
                                      lists: Object.fromEntries(ZC.map(g => [g, zcKeep ? out[g].list
@@ -8803,7 +8798,7 @@ export default function DRFinderPlus(){
 
   // ---- list rendering, shared by the four family tabs ----
   const SIDE_LABEL = { n:'normal', i:'inverse', niss:'NISS' };
-  const FE_FIN_MAX = pref.feMax;
+  const FE_FIN_MAX = Infinity;     // every DR-Xs row is finished (rows that cannot reach the best + 1 are skipped exactly)
   // the Slice EO -> RZP-Xs reading of every DR-Xs row, for the current settings
   const xsReads = useMemo(() => {
     const m = new Map();
@@ -9642,7 +9637,7 @@ export default function DRFinderPlus(){
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Display')}>
                 <span className="pg-n">Display</span><span className="pg-d">(?) notes, theme, text and object size, columns</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Search')}>
-                <span className="pg-n">Search</span><span className="pg-d">Step limits +1, rows finished per family</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+                <span className="pg-n">Search</span><span className="pg-d">Step limits +1</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
             </div>)}
             {prefPage === 'Names' && (<>
             <div className="prow"><span>DR-Xs</span>
@@ -9745,13 +9740,6 @@ export default function DRFinderPlus(){
             </>)}
             {prefPage === 'Search' && (<>
             <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })} help="limPlus">One more move on every step limit</Check>
-            <Check on={!!pref.efDeep} onChange={v=>setPref({ efDeep: v })} help="efDeep">EO-free past the DR limit</Check>
-            <div className="prow"><span>{nmT('DR-Xs rows finished per family')}</span>
-              <Seg small inline value={pref.feMax} onChange={v=>setPref({ feMax: v })}
-                   options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
-            <div className="prow"><span>DR-0cXe rows finished per family</span>
-              <Seg small inline value={pref.zcMax || 120} onChange={v=>setPref({ zcMax: v })}
-                   options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
             </>)}
           </div>
         </div>
