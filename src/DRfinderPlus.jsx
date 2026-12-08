@@ -4522,7 +4522,7 @@ const SUB_DEF = {
   '2c3':11, '2c4':10, '2c5':9,
   '4a1':11, '4a2':11, '4a3':11, '4a4':10,
   '4b2':11, '4b3':11, '4b4':10, '4b5':9,
-  '4a1,4e':11,
+  '4a1,4e':12,
 };
 const SUB_MAX = 13;                      // highest value the sliders offer
 // limit that applies to one result
@@ -7659,11 +7659,11 @@ function useRzp(d = RZP_DEF, trgDef = null){
 }
 // "max 4 · RZP +1": a way in, at a glance
 const laneSum = (eo, r) => 'max ' + eo + (r.on ? ' \u00b7 RZP ' + (r.step ? '+' + r.s : r.max) : ' \u00b7 no RZP');
-function RzpStage({ r, eoTop, off, onTrg }){
+function RzpStage({ r, eoTop, off, onTrg, wMax = 7, sMax = 2 }){
   // switching whole solution <-> per step keeps the same limit where it can
   const toStep = v => {
     if(v === r.step) return;
-    if(v) r.setS(Math.max(0, Math.min(5, r.max - eoTop))); else r.setMax(Math.min(7, eoTop + r.s));
+    if(v) r.setS(Math.max(0, Math.min(sMax, r.max - eoTop))); else r.setMax(Math.min(wMax, eoTop + r.s));
     r.setStep(v);
   };
   return (
@@ -7671,8 +7671,8 @@ function RzpStage({ r, eoTop, off, onTrg }){
       <div className={'stack' + (r.on ? '' : ' dis')}>
         <CountSwitch step={r.step} onSet={toStep}/>
         {r.step
-          ? <Slider label="Moves in step" value={r.s} max={5} color="var(--rzp)" plus onChange={r.setS}/>
-          : <Slider label="Max moves" value={r.max} max={7} color="var(--rzp)" onChange={r.setMax}/>}
+          ? <Slider label="Moves in step" value={r.s} max={sMax} color="var(--rzp)" plus onChange={r.setS}/>
+          : <Slider label="Max moves" value={r.max} max={wMax} color="var(--rzp)" onChange={r.setMax}/>}
         <Check on={r.niss} onChange={r.setNiss}>NISS during step</Check>
         {onTrg && r.trgE && <Opener label="Triggers" count={r.trgE.filter(Boolean).length + '/' + r.trgE.length} onClick={onTrg}/>}
       </div>
@@ -8045,7 +8045,7 @@ export default function DRFinderPlus(){
 
   // stage limits for the DR breakdown
   const [eoMax,setEoMax]=useState(4), [rzpMax,setRzpMax]=useState(5), [drMax,setDrMax]=useState(11);
-  const [waEo,setWaEo]=useState(2),   [waRzp,setWaRzp]=useState(3);
+  const [waEo,setWaEo]=useState(1),   [waRzp,setWaRzp]=useState(3);
   const [nissEO,setNissEO]=useState(true);
   const [rzpBefore,setRzpBefore]=useState(true), [rzpDuring,setRzpDuring]=useState(false);
   // RZP details: cut the switches (NISS from the RZP to the DR) that fail the ARM + pairs rule
@@ -8145,7 +8145,7 @@ export default function DRFinderPlus(){
   // DR-0cXe routes: EO -> DR-0cXe (the EO settings are the EDH ones) and Shiftable EO -> DR-0cXe
   const [zcOnR,setZcOnR]=useState(true), [openZc,setOpenZc]=useState(true);
   const [zcEoOn,setZcEoOn]=useState(true), [zcShOn,setZcShOn]=useState(true);
-  const [zcSh,setZcSh]=useState(2), [zcShNiss,setZcShNiss]=useState(false);
+  const [zcSh,setZcSh]=useState(1), [zcShNiss,setZcShNiss]=useState(false);
   // DR-0cXe: two ways in (EO, Shiftable EO), each with its own RZP
   const zcRE = useRzp(RZP_DEF, TRG_DEF), zcRS = useRzp(RZP_DEF, TRG_DEF);
   const [zcOpenE,setZcOpenE]=useState(true), [zcOpenS,setZcOpenS]=useState(true);
@@ -8175,7 +8175,9 @@ export default function DRFinderPlus(){
   // NISS in the slice EO and inside the RZP-Xs step; the DR-Xs limits counted on the whole
   // solution or after the RZP-Xs (per family)
   const [xsSeoNiss,setXsSeoNiss]=useState(true), [xsRzpNiss,setXsRzpNiss]=useState(false);
-  const [xsDrStep,setXsDrStep]=useState(false), [xsDrS,setXsDrS]=useState({ fe1s:6, fe2s:3, fe3s:3 });
+  // DR-Xs counts the whole solution only (the per-step choice was taken out)
+  const xsDrStep = false, setXsDrStep = () => {};
+  const [xsDrS,setXsDrS]=useState({ fe1s:6, fe2s:3, fe3s:3 });
   const [rzpS,setRzpS]=useState(1), [drS,setDrS]=useState(6);
   const [waRzpS,setWaRzpS]=useState(1), [efRzpS,setEfRzpS]=useState(1);
   // wrong-axis and EO-free count their RZP on their own switches
@@ -8222,7 +8224,7 @@ export default function DRFinderPlus(){
   // DR-0cXe routes are read while one of theirs is (with both off, its plain states show)
   useEffect(() => { const v = psLaneN || psLaneZ; setOn(o => o.pseudo === v ? o : { ...o, pseudo: v }); }, [psLaneN, psLaneZ]);
   useEffect(() => { setZcOnR(zcEoOn || zcShOn); }, [zcEoOn, zcShOn]);
-  const [lim,setLim]=useState({fe1s:8, fe2s:5, fe3s:5, pseudo:10,
+  const [lim,setLim]=useState({fe1s:8, fe2s:6, fe3s:5, pseudo:10,
                                '0c2e':6, '0c4e':6, '0c8e':5});
 
   const [res,setRes]=useState(null), [raw,setRaw]=useState(null);
@@ -8246,11 +8248,11 @@ export default function DRFinderPlus(){
     setXsOnR(true); setXsSeo(1); setXsRzpStep(true); setXsRzp(2); setXsRzpS(1); setXsTrg(null); setXsFeTrg(null);
     setXsFixMode('plus'); setXsFixLen(7); setXsFixPlus(2); setXsFixSep(true);
     setSubOn(true); if(A) setSubLim({...A.SUB_DEF}); setQtSubF(QT_ALL_DEF());
-    setEoMax(4); setRzpMax(5); setDrMax(11); setWaEo(2); setWaRzp(3);
+    setEoMax(4); setRzpMax(5); setDrMax(11); setWaEo(1); setWaRzp(3);
     setStepR(true); setStepD(false); setRzpS(1); setDrS(6); setWaRzpS(1); setEfRzpS(1);
     setStepW(true); setStepF(true); setWaTrg([true, true, true]);
     setPsEo0(1); setPsNiss0(false);
-    setZcOnR(true); setZcEoOn(true); setZcShOn(true); setZcSh(2); setZcShNiss(false);
+    setZcOnR(true); setZcEoOn(true); setZcShOn(true); setZcSh(1); setZcShNiss(false);
     zcRE.reset(); zcRS.reset(); setZcOpenE(true); setZcOpenS(true);
     setZcDrMode('plus'); setZcDrLen(6); setZcDrPlus(2); setZcDrSep(true);
     psRN.reset(); psRZ.reset(); setPsLaneN(true); setPsLaneZ(true); setPsOpenN(true); setPsOpenZ(true);
@@ -8258,7 +8260,7 @@ export default function DRFinderPlus(){
     setPairEO(true); setPairEOMax(5); setTrg(TRG_DEF()); setUseRZP(true); setEoFree(true); setEdh(true); setWrongAxis(true); setEfEomRaw(1); setEfRzpRaw(2); setEfTrg(EF_DEF());
     setOn({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
            '0c2e':true, '0c4e':true, '0c8e':false});
-    setLim({fe1s:8, fe2s:5, fe3s:5, pseudo:10, '0c2e':6, '0c4e':6, '0c8e':5});
+    setLim({fe1s:8, fe2s:6, fe3s:5, pseudo:10, '0c2e':6, '0c4e':6, '0c8e':5});
   };
   // ---- the search settings (the left panel), kept in the browser and in named presets ----
   const SV = {
@@ -8303,14 +8305,14 @@ export default function DRFinderPlus(){
   const rzpEnd = useRZP ? (stepR ? eoMax + rzpS : rzpMax) : eoMax;
   const toStepR = on => {
     if(on === stepR) return;
-    if(on) setRzpS(cl(rzpMax - eoMax, 5)); else setRzpMax(Math.min(7, eoMax + rzpS));
+    if(on) setRzpS(cl(rzpMax - eoMax, 2)); else setRzpMax(Math.min(7, eoMax + rzpS));
     setStepR(on);
   };
   const toStepW = on => { if(on === stepW) return;
-    if(on) setWaRzpS(cl(waRzp - waEo, 4)); else setWaRzp(Math.min(5, waEo + waRzpS));
+    if(on) setWaRzpS(cl(waRzp - waEo, 2)); else setWaRzp(Math.min(4, waEo + waRzpS));
     setStepW(on); };
   const toStepF = on => { if(on === stepF) return;
-    if(on) setEfRzpS(cl(efRzp - efEom, 3)); else setEfRzpRaw(Math.min(4, efEom + efRzpS));
+    if(on) setEfRzpS(cl(efRzp - efEom, 2)); else setEfRzpRaw(Math.min(4, efEom + efRzpS));
     setStepF(on); };
   const toStepD = on => {
     if(on === stepD) return;
@@ -8354,7 +8356,7 @@ export default function DRFinderPlus(){
   const xsKey = JSON.stringify(xsSet);
   // per-step and whole-solution RZP-Xs limits follow each other like the DR tab's
   const toXsStep = on => { if(on === xsRzpStep) return;
-    if(on) setXsRzpS(Math.max(0, Math.min(5, xsRzp - xsSeo))); else setXsRzp(Math.min(7, xsSeo + xsRzpS));
+    if(on) setXsRzpS(Math.max(0, Math.min(2, xsRzp - xsSeo))); else setXsRzp(Math.min(4, xsSeo + xsRzpS));
     setXsRzpStep(on); };
   const zcSet = { eoN: zcE.max, nissN: zcE.niss, pair: zcE.pair ? Math.min(5, zcE.pairMax) : 0,
                   eoOn: zcEoOn, shOn: zcShOn, shN: zcSh, shNiss: zcShNiss,
@@ -9022,7 +9024,7 @@ export default function DRFinderPlus(){
       {/* cells 1-6 are 20-25 moves, the last one no limit */}
       <Slider label="Max moves" min={1} max={7} color="var(--fin)"
               value={cur ? cur - 19 : 7}
-              show={v => v >= 7 ? 'no limit' : v + 19}
+              show={v => v >= 7 ? '\u221e' : v + 19}
               onChange={v => { const c = v >= 7 ? 0 : v + 19;
                                setPref({ maxSolF: { dr: c, xs: c, ps: c, zc: c } }); }}/>
       <Opener label="qt limits" count={qtCountOf(f)}
@@ -9084,7 +9086,7 @@ export default function DRFinderPlus(){
               <div className={'stack' + (useRZP ? '' : ' dis')}>
                 <CountSwitch step={stepR} onSet={toStepR}/>
                 {stepR
-                  ? <Slider label="Moves in step" value={rzpS} max={5} color="var(--rzp)" plus onChange={setRzpS}/>
+                  ? <Slider label="Moves in step" value={rzpS} max={2} color="var(--rzp)" plus onChange={setRzpS}/>
                   : <Slider label="Max moves" value={rzpMax} max={7} color="var(--rzp)" onChange={setRZP}/>}
                 <Check on={rzpBefore} onChange={setRzpBefore}>NISS before step</Check>
                 <Check on={rzpDuring} onChange={setRzpDuring}>NISS during step</Check>
@@ -9096,13 +9098,13 @@ export default function DRFinderPlus(){
           <Branch name="wrong-axis" on={wrongAxis} setOn={setWrongAxis}
                   open={openB} onOpen={()=>setOpenB(v=>!v)}>
             <Stage k="eo" name="wrong-axis EO">
-              <Slider label="Max moves" value={waEo} max={3} color="var(--eo)" onChange={setWaEOv}/>
+              <Slider label="Max moves" value={waEo} max={2} color="var(--eo)" onChange={setWaEOv}/>
             </Stage>
             <Stage k="rzp" name="RZP">
               <CountSwitch step={stepW} onSet={toStepW}/>
               {stepW
-                ? <Slider label="Moves in step" value={waRzpS} max={4} color="var(--rzp)" plus onChange={setWaRzpS}/>
-                : <Slider label="Max moves" value={waRzp} max={5} color="var(--rzp)" onChange={setWaRZPv}/>}
+                ? <Slider label="Moves in step" value={waRzpS} max={2} color="var(--rzp)" plus onChange={setWaRzpS}/>
+                : <Slider label="Max moves" value={waRzp} max={4} color="var(--rzp)" onChange={setWaRZPv}/>}
               <Opener label="Triggers" count={waTrg.filter(Boolean).length + '/' + waTrg.length} onClick={()=>setOpenWaT(true)}/>
             </Stage>
           </Branch>
@@ -9114,13 +9116,13 @@ export default function DRFinderPlus(){
             <Stage k="rzp" name="RZP">
               <CountSwitch step={stepF} onSet={toStepF}/>
               {stepF
-                ? <Slider label="Moves in step" value={efRzpS} max={3} color="var(--rzp)" plus onChange={setEfRzpS}/>
+                ? <Slider label="Moves in step" value={efRzpS} max={2} color="var(--rzp)" plus onChange={setEfRzpS}/>
                 : <Slider label="Max moves" value={efRzp} max={4} color="var(--rzp)" onChange={setEfRzp}/>}
               <Opener label="Triggers" count={efTrg.filter(Boolean).length+'/'+efTrg.length} onClick={()=>setOpenEF(true)}/>
             </Stage>
           </Branch>
           <Stage k="dr" name="DR">
-            <Slider label="Max moves" value={drMax} max={14} color="var(--dr)" onChange={setDR}/>
+            <Slider label="Max moves" value={drMax} max={13} color="var(--dr)" onChange={setDR}/>
             <Opener label="Details" count={[subOn && 'subset limits', brkOn && 'DR-breaking', spanOn && 'RZP +' + span]
                       .filter(Boolean).join(', ') || 'off'} onClick={()=>setOpenDrD(true)}/>
           </Stage>
@@ -9134,14 +9136,14 @@ export default function DRFinderPlus(){
           <Branch name="Slice EO" on={xsOnR} setOn={setXsOnR}
                   open={xsOpenS} onOpen={()=>setXsOpenS(v=>!v)}>
           <Stage k="eo" name="Slice EO">
-            <Slider label="Max moves" value={xsSeo} max={3} color="var(--eo)" onChange={setXsSeo}/>
+            <Slider label="Max moves" value={xsSeo} max={2} color="var(--eo)" onChange={setXsSeo}/>
             <Check on={xsSeoNiss} onChange={setXsSeoNiss}>NISS slice EO</Check>
           </Stage>
           <Stage k="rzp" name="RZP-Xs">
             <CountSwitch step={xsRzpStep} onSet={toXsStep}/>
             {xsRzpStep
-              ? <Slider label="Moves in step" value={xsRzpS} max={5} color="var(--rzp)" plus onChange={setXsRzpS}/>
-              : <Slider label="Max moves" value={xsRzp} max={7} color="var(--rzp)" onChange={setXsRzp}/>}
+              ? <Slider label="Moves in step" value={xsRzpS} max={2} color="var(--rzp)" plus onChange={setXsRzpS}/>
+              : <Slider label="Max moves" value={xsRzp} max={4} color="var(--rzp)" onChange={setXsRzp}/>}
             <div className={xsOnR ? '' : 'dis'}><Check on={xsRzpNiss} onChange={setXsRzpNiss}>NISS during step</Check></div>
             <Opener label="Triggers" onClick={()=>setOpenXsT(true)}
                     count={(xsTrgE.filter(Boolean).length + xsFeE.filter(Boolean).length) + '/' + (xsTrgE.length + xsFeE.length)}/>
@@ -9155,7 +9157,6 @@ export default function DRFinderPlus(){
           </Stage>
           </Branch>
           <Stage k="dr" name="DR-Xs">
-            <div className={xsOnR ? '' : 'dis'}><CountSwitch step={xsDrStep} onSet={toXsDrStep}/></div>
             {['fe1s','fe2s','fe3s'].map(g=>(
               <div key={g} className={'fam'+(on[g]?'':' off')}>
                 <div className="fam-hd"><span>{LABEL[g]}</span>
@@ -9196,10 +9197,10 @@ export default function DRFinderPlus(){
           <Branch name="Shiftable EO" on={zcShOn} setOn={setZcShOn}
                   open={zcOpenS} onOpen={()=>setZcOpenS(v=>!v)}>
             <Stage k="eo" name="Shiftable EO">
-              <Slider label="Max moves" value={zcSh} max={4} color="var(--eo)" onChange={setZcSh}/>
+              <Slider label="Max moves" value={zcSh} max={2} color="var(--eo)" onChange={setZcSh}/>
               <Check on={zcShNiss} onChange={setZcShNiss}>NISS during step</Check>
             </Stage>
-            <RzpStage r={zcRS} eoTop={zcSh} onTrg={()=>setOpenTrg('zcs')}/>
+            <RzpStage r={zcRS} eoTop={zcSh} wMax={4} onTrg={()=>setOpenTrg('zcs')}/>
           </Branch>
           <Stage k="dr" name="DR-0cXe">
             {['0c2e','0c4e','0c8e'].map(g=>(
@@ -9240,10 +9241,10 @@ export default function DRFinderPlus(){
           <Branch name="EO-0s8d" on={psLaneZ} setOn={setPsLaneZ}
                   open={psOpenZ} onOpen={()=>setPsOpenZ(v=>!v)}>
             <Stage k="eo" name="EO-0s8d">
-              <Slider label="Max moves" value={psEo0} max={3} color="var(--eo)" onChange={setPsEo0}/>
+              <Slider label="Max moves" value={psEo0} max={2} color="var(--eo)" onChange={setPsEo0}/>
               <Check on={psNiss0} onChange={setPsNiss0}>NISS during step</Check>
             </Stage>
-            <RzpStage r={psRZ} eoTop={psEo0} onTrg={()=>setOpenTrg('psz')}/>
+            <RzpStage r={psRZ} eoTop={psEo0} wMax={4} onTrg={()=>setOpenTrg('psz')}/>
           </Branch>
           <Stage k="dr" name="pseudo DR">
             <Slider label="Max moves" value={lim.pseudo} max={CAP.pseudo} color="var(--dr)"
@@ -9657,7 +9658,7 @@ export default function DRFinderPlus(){
             <section>
               <div className="dsec-hd"><h3 className="chk-l">From one RZP<Help k="span" name="From one RZP"/></h3><Switch on={spanOn} onChange={setSpanOn} label="From one RZP"/></div>
               <div className={spanOn ? '' : 'dis'}>
-                <Seg value={span} onChange={setSpan} options={[0, 1, 2, 3].map(n => [n, 'shortest +' + n])}/>
+                <Seg value={span} onChange={setSpan} options={[0, 1, 2].map(n => [n, 'shortest +' + n])}/>
               </div>
             </section>
           </div>
