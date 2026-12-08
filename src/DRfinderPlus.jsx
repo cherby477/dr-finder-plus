@@ -4619,6 +4619,26 @@ function htrSplit(fin){
   let q = 0; for(let k = fin.length - 1; k >= 0; k--) if(C.MOVE_AMT[fin[k]] !== 2){ q = k + 1; break; }
   return { htrText: fin.slice(0, q).join(' ') || '.', restText: fin.slice(q).join(' ') || '.', htrMoves: q };
 }
+// The finish after a pseudo DR's DR, written like the other families': the same optimal
+// length, with the shortest HTR counting both sides (S.htrFinish), split by finWrite.
+// node: the DR state in the normal frame; nm / im: every move before the finish (the
+// inverse ones as written).  Returns the texts, the line counts and the whole solution.
+function psTail(node, axis, fin, nm, im, qt){
+  const dom = S.toDomino(node, axis);
+  let hf = null;
+  try{ const r = S.htrFinish(dom, 4, 300, fin.length, S.qtCap(dom, qt));
+       if(r && r.nm.length + r.im.length + r.fin.length === fin.length)
+         hf = { nm: S.fromDomino(r.nm, axis), im: S.fromDomino(r.im, axis), fin: S.fromDomino(r.fin, axis) }; }catch(e){}
+  if(!hf){ const sp = htrSplit(fin); hf = { nm: fin.slice(0, sp.htrMoves), im: [], fin: fin.slice(sp.htrMoves) }; }
+  const fw = finWrite(hf);
+  const lin = reduce(nm.concat(hf.nm, hf.fin, C.invertSeq(hf.im), C.invertSeq(im)));
+  // counts with the cancellations at each joint: up to the DR, then up to the HTR
+  const before = reduce(nm).length + reduce(im).length;
+  // the HTR as written (each side to its last quarter turn; later half turns go to the finish)
+  const atHTR = reduce(nm.concat(fw.htrN)).length + reduce(im.concat(fw.htrI)).length;
+  return { lin, finText: fw.finText, htrText: fw.htrText, restText: fw.restText,
+           before, htrMoves: atHTR - before };
+}
 function psFinish(node, a, Labs, K, capF, qt){
   const { mvIdx, target, EB, CB } = psFrame(a, Labs);
   const { eoT, coT, cbT } = tables(a);
@@ -5516,9 +5536,12 @@ function pseudoRoute(list, lim, scramble){
   const h = htrOf(drNode, f.drAxis);
   const hp = htrOf(c.node, c.a);
   const pl = 'pseudo DR (' + AX[c.a] + (hp ? ', ' + hp.name : '') + ', layer ' + AX[c.Lb] + ')';
-  const toDRlen = c.p + f.toDR.length;
+  // the DR line counts the moves it cancels with the pseudo DR (U then D' U' takes 2 off)
+  const tl = psTail(drNode, f.drAxis, f.fin, c.nm.concat(f.toDR), c.im, lim.qt);
+  const toDRlen = tl.before;
   return {
-    kind: 'pseudo', total: best.total, lin: best.lin, fin: f.fin, ...htrSplit(f.fin),
+    kind: 'pseudo', total: tl.lin.length, lin: tl.lin, fin: f.fin,
+    finText: tl.finText, htrText: tl.htrText, restText: tl.restText, htrMoves: tl.htrMoves,
     nm: c.nm, im: c.im, axis: c.a, layer: c.Lb, eoAxis: AX[c.xa], eoKind: c.k < 0 ? 'EO' : 'EO-0s8d',
     lines: [
       [seg([0, 0], c.ep), (c.k < 0 ? 'EO (' : 'EO-0s8d (') + AX[c.xa] + ')', c.eo],
@@ -5877,12 +5900,13 @@ function rowFinish(x, scramble, g, o = {}){
     const node = frameNode(X0, x.nm, x.im);
     const f = psFinish(node, x.axis, x.layer, PS_K, 30, o.qt);
     if(!f) return null;
-    const fin = f.toDR.concat(f.fin), lin = reduce(x.nm.concat(fin, C.invertSeq(x.im)));
-    return { total: lin.length, lin, approx: true,
-             lines: [[segOf(x.nm, x.im), o.lab, x.len]],
-             finText: fin.join(' ') || '.', ...htrSplit(fin),
-             // the HTR count takes the moves the finish cancels with the row's normal side
-             htrMoves: reduce(x.nm.concat(fin.slice(0, htrSplit(fin).htrMoves))).length + x.im.length - x.len };
+    // the row, its DR, then the finish written as in Best solutions
+    const drNode = C.applySeq(node, f.toDR), h = htrOf(drNode, f.drAxis);
+    const tl = psTail(drNode, f.drAxis, f.fin, x.nm.concat(f.toDR), x.im, o.qt);
+    return { total: tl.lin.length, lin: tl.lin, approx: true,
+             lines: [[segOf(x.nm, x.im), o.lab, x.len],
+                     [f.toDR.join(' ') || '.', 'DR (' + AX[f.drAxis] + (h ? ', ' + h.name + ',' + h.edges + 'e' : '') + ')', tl.before]],
+             finText: tl.finText, htrText: tl.htrText, restText: tl.restText, htrMoves: tl.htrMoves };
   }
   return null;
 }
@@ -6489,7 +6513,8 @@ function finWrite(hf, dflt){
     const rest = reduce(ti.concat(C.invertSeq(hf.fin), C.invertSeq(tn)));
     finText = j([n.join(' '), par(i.concat(rest))]); htrText = j([n.join(' '), par(i)]); restText = par(rest);
   }
-  return { finText: finText || '.', htrText: htrText || '.', restText: restText || '.', htrLen: n.length + i.length };
+  return { finText: finText || '.', htrText: htrText || '.', restText: restText || '.', htrLen: n.length + i.length,
+           htrN: n, htrI: i };
 }
 function reduce(a){
   let o = a.slice(), again = true;
