@@ -4033,8 +4033,10 @@ for(const [cls, line] of Object.entries(SUB7_SRC))
 function sub7Of(cls, r){ return SUB7.get(cls + '|' + r.c + r.e + '|' + r.p) || 0; }
 // mode 'sub7': switch when that rate is at least pct (every class);
 // mode 'table': the ARM + pairs table of the three classes below
-function armSwitchOK(cls, r, mode, pct){
+// mode 'custom': the (class, ARM, pairs) chosen by hand, as keys "4c4e|21|2"
+function armSwitchOK(cls, r, mode, pct, set){
   if(mode === 'sub7') return sub7Of(cls, r) >= pct;
+  if(mode === 'custom') return !!set && set.has(cls + '|' + r.c + r.e + '|' + r.p);
   const R = ARM_RULES[cls];
   if(!R) return true;                        // no rule for this class: not cut
   if(r.p >= R.all) return true;
@@ -4387,7 +4389,8 @@ function route(nm, im, drAxis, lim, X0){
           const sN = S.compose(S.invert(C.applySeq(C.initState(), v.im.slice(0, mp[1]))),
                                C.applySeq(X0, v.nm.slice(0, mp[0])));
           const sw = drSide ? S.invert(sN) : sN;
-          if(!armSwitchOK(c2.cls, armPairs(sw, drAxis, x), L.armMode || 'sub7', L.armPct != null ? L.armPct : 30)) continue;
+          if(L.armMode === 'custom' && !L.__armSet) L.__armSet = new Set(L.armSet || []);
+          if(!armSwitchOK(c2.cls, armPairs(sw, drAxis, x), L.armMode || 'sub7', L.armPct != null ? L.armPct : 30, L.__armSet)) continue;
         }
       }
       const better = !best || e2 < best.eo || (e2 === best.eo && (mt < best.mid
@@ -6859,6 +6862,8 @@ const CSS = `
   .arm-t.dimmed,.dimmed{opacity:.45}
   .arm-h{margin:1rem 0 .5rem;font-size:.95em}
   .arm-c{display:inline-block;margin:0 .7rem .15rem 0;white-space:nowrap}
+  .arm-b{background:none;border:1px solid var(--line2,#555);border-radius:6px;padding:.1rem .4rem;color:inherit;font:inherit;cursor:pointer}
+  .arm-b:hover{border-color:var(--txt)}
   .arm-c i{font-style:normal;color:var(--mut);font-size:.9em}
   .arm-t td:first-child{width:3rem}
   .modal-body .note{color:var(--mut);font-size:.85em;margin:.2rem 0 0}
@@ -7195,9 +7200,9 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
-  armPct: ['Switch only when the chance of a DR in 6 moves or fewer after the switch is at least this much. The chance is computed for the DR class, the ARM (AR-XcYe) and the pairs, over every corner orientation and E-slice placement. 30% is close to the table.'],
-  armSw: ['Keep a switch (the RZP on one side, the trigger and DR on the other) only when the state after the switch passes the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch.'],
-  eoDet: ['FB-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
+  armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
+  armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
+  eoDet: ["FB-type EO: set a separate move limit for EOs that end with opposite quarter turns (F B and the like)."],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
   rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
   during: ['Allow the moves of this step to be split between the normal and inverse sides.'],
@@ -7206,9 +7211,9 @@ const HELP = {
   eom: ['The moves until the EOM, an EO-XsYd that one of the selected EO-free triggers can finish.'],
   dr: ['Max moves of the DR, whole solution. Details: HTR subset limits, DR-breaking finishes and From one RZP.'],
   fin: ['Max moves: the longest whole solution shown in Best solutions, shared by every DR family. qt limits: the quarter turns allowed in the finish, per HTR subset (min qt = the fewest that subset can have).'],
-  sub: ['A move limit for each HTR subset of the DR: a DR is kept when its whole solution is within the limit of its subset.'],
-  brk: ['Also try finishes that leave the DR on the way. One is used only when it is shorter than the DR-move finish.'],
-  span: ['Among the DRs found from the same RZP, keep only those up to the shortest one + n.',
+  sub: ["Set the move limit to keep for each HTR subset."],
+  brk: ["Search for finishes after the DR that break the DR."],
+  span: ["Among the DR variations found from the same RZP, keep only those up to the shortest DR from it + n moves. At +1, a +2 variation is not kept.",
          'shortest +1: from an RZP with a 9-move DR, an 11-move DR is not used'],
   seo: ['Start from a slice EO, then RZP-Xs and a trigger make the DR-Xs (as EO → RZP → DR).'],
   seoNiss: ['Allow the slice EO to use both sides.'],
@@ -7218,30 +7223,30 @@ const HELP = {
   coNiss: ['Allow the CO to have moves on both sides.'],
   drxs: ['DR-1s / 2s / 3s: the corners are in a DR, and the edges are 1, 2 or 3 slices away from it.'],
   fix: ['A slice (R L\') with setup moves for each slice, to get a real DR. Limit it by moves, or by moves over the shortest fix.'],
-  perSide: ['Count the shortest separately for the normal and the inverse side.'],
+  perSide: ["Off: take the shortest move count to a DR over the normal and inverse sides together, and use up to that + n. On: try the shortest + n separately on the normal side and the inverse side."],
   sh: ['An EO on one axis whose 4 slice edges, once in the slice, give the EO of another axis (EO-Shifting).'],
   zc: ['DR-0cXe: the corners are in a DR and the edges are not; a move sequence like R U2 D2 L with DR moves makes it from a DR.'],
   zcDr: ['The moves from the DR-0cXe to a real DR.'],
   eo0: ['EO-0s8d: the 4 edges of one slice are good and the other 8 bad. A pseudo DR has an EO or an EO-0s8d.'],
   ps: ['pseudo DR: a DR whose corner colour and layer are on different axes; up to 4 layer moves (R L U D type) make it a DR.'],
-  from: ['Show only the rows that read from this kind of EO, within its EO settings (the RZP settings are not used).'],
-  fromRzp: ['Show only the rows that read through an RZP within the RZP settings.'],
-  empty: ['What to write for a step with 0 moves.'],
-  htrLine: ['Write the finish as two lines: up to HTR, then the rest.'],
-  zeroF: ['Also write the counts that are 0 in EO-free RZP labels.', 'DR-6c6e 0fs 1fd'],
-  cf: ['color: the axis of the colour the corners are oriented to. face: the axis of the faces it points to. NISS swaps them.'],
-  fixName: ['Start the slice fix line with "slice fix".', 'slice fix, 4b2,2e'],
-  h1: ['Two opposite side quarter turns, half turns, the same two back.', "U D R2 U // HTR\nR' L // HTR-1s\nU2 R' L // finish"],
-  ax: ['DR moves into HTR, then the DR moves of another axis.', "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
-  h2: ['Two slices on two axes, one or two moves, the two slices back.', "R' L U' D // DR-2s\nR // HTR-2s\nU D' R L' // finish"],
+  from: ["Show only the {fam} found from the {eo} within the settings."],
+  fromRzp: ["Show only the {fam} found from an RZP within the settings."],
+  empty: ["What to write when a step has 0 moves."],
+  htrLine: ["Write the finish in two lines: up to HTR, and the rest. Off: the part after the DR is one line."],
+  zeroF: ["Also write the fs / fd counts of EO-free RZP labels when they are 0.", 'DR-6c6e 0fs 1fd'],
+  cf: ["color: the axis of the colour the corners are oriented to. face: the axis of the faces that colour points to. NISS swaps them."],
+  fixName: ["Start the slice fix line with \"slice fix\".", 'slice fix, 4b2,2e'],
+  h1: ["Search for finishes after the DR like R L' U2 R L'.", "U D R2 U // HTR\nR' L // HTR-1s\nU2 R' L // finish"],
+  ax: ["Search for finishes after the DR like F U2 R2 L2 D2 B.", "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
+  h2: ["Search for finishes after the DR like R L' U D' L U' D R' L.", "R' L U' D // DR-2s\nR // HTR-2s\nU D' R L' // finish"],
 };
 // the same notes in Japanese (Settings > Display > (?) language); the examples stay as they are
 const HELP_JA = {
   eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数で、DR・pseudo DR・DR-0cXe で共通です。',
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
-  armPct: 'スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。確率は DR クラス・ARM（AR-XcYe）・pairs の組ごとに、コーナーの向きと E 列のエッジの置き方のすべての状態から求めたものです。30% が記事の表に近い基準です。',
-  armSw: 'スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。',
-  eoDet: 'FB型の EO: 向かい合う面の1/4回転2つ（F B）で終わる EO。手数の上限を別に持ちます。',
+  armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
+  armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
+  eoDet: "FB型の EO: 対面のQT（F Bなど）で終わるEOの手数の上限を別に設定できます。",
   rzp: 'EO の終わりからトリガーまで。whole solution は RZP の終わりまでの解全体の手数、per step は RZP だけの手数を制限します。',
   rzpBefore: 'EO が終わった側と反対の側から RZP を始めてよいことにします。',
   during: 'この段階の手を normal 側と inverse 側に分けてよいことにします。',
@@ -7250,9 +7255,9 @@ const HELP_JA = {
   eom: 'EOM（選んだ EO-free トリガーで仕上げられる EO-XsYd）までの手数。',
   dr: 'DR の解全体の手数の上限。Details に HTR subset limits、DR-breaking、From one RZP があります。',
   fin: 'Max moves: Best solutions に出す解全体の最大手数（DR類で共通）。qt limits: 仕上げで使ってよい1/4回転の数を HTR subset ごとに決めます（min qt はその subset の最少）。',
-  sub: 'DR の HTR subset ごとの手数の上限。解全体の手数がその subset の上限以内の DR だけを残します。',
-  brk: '途中で DR を崩す仕上げも試します。DR の手だけの仕上げより短いときだけ使います。',
-  span: '同じ RZP から見つかる DR のうち、そこからの最短の DR + n 手までだけを残します。',
+  sub: "HTR subset ごとに採用する手数の上限を設定できます。",
+  brk: "DR-breakingなDR後の解答を探します。",
+  span: "同じ RZP から見つかる DR バリエーションのうち、そこからの最短の DR + n 手までだけを採用します。+1で設定されているとき、+2手バリエーションは採用しません。",
   seo: 'Slice EO から始め、RZP-Xs とトリガーで DR-Xs にします（EO → RZP → DR と同じ形）。',
   seoNiss: 'Slice EO で両側の手を使ってよいことにします。',
   rzpXs: 'Slice EO の終わりから DR-Xs のトリガーまで。',
@@ -7260,28 +7265,28 @@ const HELP_JA = {
   coNiss: 'CO の手が両側にあってよいことにします。',
   drxs: 'DR-1s / 2s / 3s: コーナーは DR で、エッジが DR からスライス1〜3つ分ずれた状態。',
   fix: 'スライスごとに、セットアップの手とスライス（R L\'）で本当の DR にします。手数で制限するか、最短の slice fix からの差で制限します。',
-  perSide: '最短を normal 側と inverse 側で別々に数えます。',
+  perSide: "OFFならnormal/inverse両方のうち、DRにできる最短手数+n手でDRにします。ONのときは normal 側と inverse 側で別々に最短+n手を試します。",
   sh: 'ある軸の EO で、4本のエッジをスライスに入れると別の軸の EO になるもの（EO-Shifting）。',
   zc: 'DR-0cXe: コーナーは DR で、エッジは DR でない状態。DR から R U2 D2 L のような手順と DR の手で作れます。',
   zcDr: 'DR-0cXe から本当の DR までの手数。',
   eo0: 'EO-0s8d: 1つのスライスの4本が good で、残りの8本が bad の状態。pseudo DR は EO か EO-0s8d を持ちます。',
   ps: 'pseudo DR: コーナーの色と層が別の軸にある DR。層の手（R L U D 型）4手以内で DR になります。',
-  from: 'この種類の EO から読める行だけを出します。その EO の設定の範囲で読み、RZP の設定は使いません。',
-  fromRzp: 'RZP の設定の範囲の RZP を通って読める行だけを出します。',
-  empty: '0手の段階に書く文字。',
-  htrLine: '仕上げを HTR までと、その後の2行に分けて書きます。',
-  zeroF: 'EO-free の RZP のラベルで、0 の数も書きます。',
-  cf: 'color: コーナーが揃っている色の軸。face: その色が向いている面の軸。NISS で入れ替わります。',
-  fixName: 'slice fix の行の先頭に「slice fix」と書きます。',
-  h1: '向かい合う側面の1/4回転2つ、半回転、同じ2つを戻す形。',
-  ax: 'DR の手で HTR に入り、そこから別の軸の DR の手で仕上げる形。',
-  h2: '2つの軸のスライス2つ、1〜2手、スライス2つを戻す形。',
+  from: "設定範囲の{eo}から見つかる{fam}だけを出します。",
+  fromRzp: "設定範囲の RZP から見つかる{fam}だけを出します。",
+  empty: "0手のときに書く文字。",
+  htrLine: "仕上げを HTR までと、その後の2行に分けて書きます。OFFならDR後は1行です。",
+  zeroF: "EO-free RZP のfs/fdラベルが0のときも書きます。",
+  cf: "color: コーナーが揃っている色の軸。face: その色が向いている面の軸。NISS で入れ替わります。",
+  fixName: "slice fix の行の先頭に「slice fix」と書きます。",
+  h1: "R L' U2 R L'のようなDR後の解答を探します。",
+  ax: "F U2 R2 L2 D2 BのようなDR後の解答を探します。",
+  h2: "R L' U D' L U' D R' LのようなDR後の解答を探します。",
 };
 // (?) on or off, and its language: set from the settings on every render, like NAMES
 let HELP_CFG = { on: true, lang: 'en' };
 // The note opens on a click and closes on a second click, a click anywhere else, scrolling
 // or Escape.  It has fixed coordinates, so a dialog's scrolling box does not clip it.
-function Help({ k, name }){
+function Help({ k, name, vars }){   // vars: words put in for {name} in the note
   const [tip, setTip] = useState(null), btn = useRef(null);
   const h = HELP[k];
   const show = () => { const r = btn.current.getBoundingClientRect(), below = r.top < 190;
@@ -7296,7 +7301,8 @@ function Help({ k, name }){
       document.removeEventListener('pointerdown', down, true); document.removeEventListener('keydown', key, true); }; }, [tip]);
   const id = 'tip-' + k;
   if(!h || !HELP_CFG.on) return null;
-  const txt = HELP_CFG.lang === 'ja' && HELP_JA[k] ? HELP_JA[k] : h[0];
+  let txt = HELP_CFG.lang === 'ja' && HELP_JA[k] ? HELP_JA[k] : h[0];
+  if(vars) for(const [a, b] of Object.entries(vars)) txt = txt.split('{' + a + '}').join(b);
   return (<>
     <button type="button" ref={btn} className={'qm' + (tip ? ' on' : '')} aria-label={'About ' + (name || k)}
             aria-describedby={tip ? id : undefined} aria-expanded={!!tip}
@@ -7751,7 +7757,8 @@ export default function DRFinderPlus(){
   // RZP details: cut the switches (NISS from the RZP to the DR) that fail the ARM + pairs rule
   const [armSw,setArmSw]=useState(false), [openRzpD,setOpenRzpD]=useState(false);
   const [armMode,setArmMode]=useState('sub7'), [armPct,setArmPct]=useState(30);
-  const [armCls,setArmCls]=useState('4c4e');      // the class whose switch rule the dialog shows
+  const [armCls,setArmCls]=useState('4c4e');
+  const [armSet,setArmSet]=useState([]);           // the custom rule: keys "class|ARM|pairs" that switch      // the class whose switch rule the dialog shows
   // default trigger set: every group up to and including 'R U2 F2 R'
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
@@ -7960,7 +7967,7 @@ export default function DRFinderPlus(){
   const SV = {
     eoMax:[eoMax,setEoMax], rzpMax:[rzpMax,setRzpMax], drMax:[drMax,setDrMax], waEo:[waEo,setWaEo], waRzp:[waRzp,setWaRzp],
     nissEO:[nissEO,setNissEO], rzpBefore:[rzpBefore,setRzpBefore], rzpDuring:[rzpDuring,setRzpDuring], trg:[trg,setTrg],
-    armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct],
+    armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct], armSet:[armSet,setArmSet],
     subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
     fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
@@ -8311,7 +8318,7 @@ export default function DRFinderPlus(){
   // the DR reading settings (as Best solutions reads them), for the from filter and the recon
   const drLimR = { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw, armMode, armPct,
+    nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw, armMode, armPct, armSet,
     efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE };
   const FROM_OPTS = {
     DR: [['all','all'],['eo','EO'],['wa','wrong-axis EO'],['ef','EO-free']],
@@ -8319,6 +8326,12 @@ export default function DRFinderPlus(){
     ps: [['all','all'],['eo','EO'],['z','EO-0s8d']],
     zc: [['all','all'],['eo','EO'],['sh','Shiftable EO']] };
   const fromNow = fromOf[ltab] || 'all';
+  // the words in the "from" notes: the family listed, and the EO chosen (or EO-like steps)
+  const fromVars = (() => { const ja = HELP_CFG.lang === 'ja';
+    const fam = nmT({ DR:'DR', Xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' }[ltab]);
+    const opt = (FROM_OPTS[ltab] || []).find(([k]) => k === fromNow);
+    const eo = fromNow === 'all' || !opt ? (ja ? 'EO類' : 'EO-like steps') : opt[1];
+    return { fam, eo }; })();
   // "from" reads every first step within its own (EO) settings: the RZP as set, then the
   // RZP opened up (any length, NISS, every trigger), then no RZP at all
   const ALLT = n => Array.from({ length: n }, () => true);
@@ -8375,7 +8388,7 @@ export default function DRFinderPlus(){
       loose: fromNow !== 'all' && !rzpNow ? kindsOf({ dr: drTries, xs: xsTries, ps: psTries, zc: zcTries }) : null,
       strict: rzpNow ? kindsOf({ dr: [drLimR], xs: [xsSet], ps: [psSet], zc: [zcSet] }) : null };
   }, [fromNow, rzpNow, ltab, A, res, raw, resScr, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp,
-      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct,
+      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct, armSet, armSet,
       pairEO, pairEOMax, useRZP, efEom, efRzp, efTrg, subLimE, xsKey, zcKey, JSON.stringify(psSet)]);
   const kindsAt = x => { if(!fromKinds) return null;
     return (fromKinds.strict || fromKinds.loose).get(x.goal + '|' + A.fmt(x)) || new Set(); };
@@ -8454,9 +8467,9 @@ export default function DRFinderPlus(){
     return (
       <div>
         <Controls lens={lens} fam={goals.join()}/>
-        <div className="ctrl"><span>from <Help k="from" name="from"/> <Seg small inline value={fromNow}
+        <div className="ctrl"><span>from <Help k="from" name="from" vars={fromVars}/> <Seg small inline value={fromNow}
           onChange={v => setFromOf(o => ({ ...o, [ltab]: v }))} options={FROM_OPTS[ltab]}/></span></div>
-        <div className="ctrl"><span>from RZP <Help k="fromRzp" name="from RZP"/> <Seg small inline value={rzpNow ? 'on' : 'off'}
+        <div className="ctrl"><span>from RZP <Help k="fromRzp" name="from RZP" vars={fromVars}/> <Seg small inline value={rzpNow ? 'on' : 'off'}
           onChange={v => setRzpFOf(o => ({ ...o, [ltab]: v === 'on' }))}
           options={[['off','off'],['on','within the RZP settings']]}/></span></div>
         <div className="mq">
@@ -8517,13 +8530,13 @@ export default function DRFinderPlus(){
     try{
       return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
                                      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-                                     nissEO, rzpBefore, rzpDuring, triggers:trg, armSw, armMode, armPct,
+                                     nissEO, rzpBefore, rzpDuring, triggers:trg, armSw, armMode, armPct, armSet,
                                      pairEO, pairEOMax, useRZP, eoFree,
                                      efEom, efRzp, efTrg, subLim:subLimE,
                                      edh, wrongAxis, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
     }catch(e){ return []; }
   }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
-      nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct,
+      nissEO, rzpBefore, rzpDuring, trg, armSw, armMode, armPct, armSet,
       pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
   // shown, since the finish search is bounded by it and a +1 list would not be complete
@@ -9174,13 +9187,19 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>RZP details</span>
-            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); }}>Default</button>
+            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); setArmSet([]); }}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenRzpD(false)}>&times;</button>
           </div>
           <div className="modal-body">
             <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
             <div className={'prow' + (armSw ? '' : ' dis')}><span>Rule</span>
-              <Seg small value={armMode} onChange={setArmMode} options={[['sub7','sub-7 rate'],['table','table']]}/></div>
+              <Seg small value={armMode} options={[['sub7','sub-7 rate'],['table','table'],['custom','custom']]}
+                   onChange={m => { if(m === 'custom' && !armSet.length && A){
+                       // start the custom rule from the rule shown now
+                       const keep = [...A.SUB7].filter(([k, v]) => { const [cls, arm, pr] = k.split('|');
+                         return A.armSwitchOK(cls, { c: +arm[0], e: +arm[1], p: +pr }, armMode, armPct); }).map(([k]) => k);
+                       setArmSet(keep); }
+                     setArmMode(m); }}/></div>
             <div className={'prow' + (armSw && armMode === 'sub7' ? '' : ' dis')}><span className="chk-l"><span>Sub-7 at least</span><Help k="armPct" name="Sub-7 at least"/></span>
               <span className="zrow">
                 <input type="range" min={0} max={100} step={5} aria-label="Sub-7 at least"
@@ -9196,11 +9215,13 @@ export default function DRFinderPlus(){
               const cells = A ? [...A.SUB7].filter(([k]) => k.startsWith(cls + '|'))
                 .map(([k, v]) => { const [, arm, pr] = k.split('|'); return { arm, p: +pr, v }; }) : [];
               const pairs = [...new Set(cells.map(c => c.p))].sort((x, y) => y - x);
+              const custom = armMode === 'custom', inSet = new Set(armSet);
               const passes = c => armMode === 'sub7' ? c.v >= armPct
+                : custom ? inSet.has(cls + '|' + c.arm + '|' + c.p)
                 : (() => { const R = A && A.ARM_RULES[cls]; if(!R) return true;
                            return c.p >= R.all || (R.by[c.p] || []).includes(c.arm); })();
               return (<div className={armSw ? '' : 'dimmed'}>
-                <h3 className="arm-h">Switch rule {armMode === 'sub7' ? 'at sub-7 \u2265 ' + armPct + '%' : 'by the table'}</h3>
+                <h3 className="arm-h">Switch rule {armMode === 'sub7' ? 'at sub-7 \u2265 ' + armPct + '%' : custom ? '(custom: click to move)' : 'by the table'}</h3>
                 {classes.length > 1 && <Seg small raw value={cls} onChange={setArmCls}
                                             options={classes.map(c => [c, 'DR-' + c])}/>}
                 <table className="arm-t">
@@ -9208,10 +9229,15 @@ export default function DRFinderPlus(){
                   <tbody>{pairs.map(pr => {
                     const row = cells.filter(c => c.p === pr).sort((x, y) => y.v - x.v);
                     const yes = row.filter(passes), no = row.filter(c => !passes(c));
-                    const list = l => l.map(c => <span className="arm-c" key={c.arm}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></span>);
+                    const flip = c => { const k = cls + '|' + c.arm + '|' + c.p;
+                      setArmSet(o => o.includes(k) ? o.filter(x => x !== k) : [...o, k]); };
+                    const list = l => l.map(c => custom
+                      ? <button type="button" className="arm-c arm-b" key={c.arm} onClick={()=>flip(c)}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></button>
+                      : <span className="arm-c" key={c.arm}>{arName(c.arm)} <i>{c.v.toFixed(1)}%</i></span>);
+                    // in the custom rule every ARM stays listed, so it can be clicked
                     return (<tr key={pr}><td>{pr}</td>
-                      <td>{!no.length ? <b>always</b> : !yes.length ? <b>never</b> : list(yes)}</td>
-                      <td>{no.length && yes.length ? list(no) : ''}</td></tr>);
+                      <td>{!custom && !no.length ? <b>always</b> : !custom && !yes.length ? <b>never</b> : list(yes)}</td>
+                      <td>{custom || (no.length && yes.length) ? list(no) : ''}</td></tr>);
                   })}</tbody>
                 </table>
                 <p className="note">DR-{cls} after the switch. AR-XcYe: X corners whose DR-colour sticker faces the third axis, Y DR-slice edges in the third axis's slice. % is the chance of a DR in 6 moves or fewer.{armMode === 'table' && !(A && A.ARM_RULES[cls]) ? ' The table has no rule for this class, so it is not cut.' : ''}</p>
