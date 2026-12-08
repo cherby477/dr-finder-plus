@@ -8887,7 +8887,6 @@ export default function DRFinderPlus(){
     <section className="rcard">
       <div className="rcard-hd"><h2>{nmT(name)}</h2>
         <span className="best"><b>{g.best}</b> moves</span></div>
-      <p className="stat">{g.opt.length} at {g.best}, {g.plus.length} at {g.best + 1}</p>
       {stale && <p className="stat">Settings changed since the search.</p>}
       <SolCard pref={prefR} q={g.opt[0]} onCopy={k => copyQ(id + ':0', g.opt[0], k)} copied={cpOf(id + ':0')}/>
       {g.opt.length > 1 && (
@@ -9206,7 +9205,6 @@ export default function DRFinderPlus(){
             ? <section className="rcard">
                 <div className="rcard-hd"><h2>DR-0cXe</h2>
                   <span className="best"><b>{zcBest.len}</b> moves</span></div>
-                <p className="stat">{zcBest.rows.length} at {zcBest.len}</p>
                 <div className="tbl">
                   {zcBest.rows.slice(0, openOpt.zc ? undefined : 5).map((x, i) => (
                     <div className="tr" key={i}>
