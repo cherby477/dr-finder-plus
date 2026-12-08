@@ -4613,6 +4613,12 @@ function bridgeState(q){
 }
 // shortest finish from a pseudo DR state, the first part searched up to K moves.
 // capF is the longest finish worth finding (a shorter route already exists otherwise).
+// A pseudo DR finish is all on the normal side: the HTR ends at its last quarter turn
+// (only half turns follow), for the "Split the finish at HTR" option.
+function htrSplit(fin){
+  let q = 0; for(let k = fin.length - 1; k >= 0; k--) if(C.MOVE_AMT[fin[k]] !== 2){ q = k + 1; break; }
+  return { htrText: fin.slice(0, q).join(' ') || '.', restText: fin.slice(q).join(' ') || '.', htrMoves: q };
+}
 function psFinish(node, a, Labs, K, capF, qt){
   const { mvIdx, target, EB, CB } = psFrame(a, Labs);
   const { eoT, coT, cbT } = tables(a);
@@ -5512,11 +5518,11 @@ function pseudoRoute(list, lim, scramble){
   const pl = 'pseudo DR (' + AX[c.a] + (hp ? ', ' + hp.name : '') + ', layer ' + AX[c.Lb] + ')';
   const toDRlen = c.p + f.toDR.length;
   return {
-    kind: 'pseudo', total: best.total, lin: best.lin, fin: f.fin,
+    kind: 'pseudo', total: best.total, lin: best.lin, fin: f.fin, ...htrSplit(f.fin),
     nm: c.nm, im: c.im, axis: c.a, layer: c.Lb, eoAxis: AX[c.xa], eoKind: c.k < 0 ? 'EO' : 'EO-0s8d',
     lines: [
       [seg([0, 0], c.ep), (c.k < 0 ? 'EO (' : 'EO-0s8d (') + AX[c.xa] + ')', c.eo],
-      ...(c.rz ? [[seg(c.ep, c.rz.mp), 'DR-' + c.rz.cls, c.rz.mt],
+      ...(c.rz ? [[seg(c.ep, c.rz.mp), 'pseudo DR-' + c.rz.cls, c.rz.mt],
                   [seg(c.rz.mp, end), pl, c.p]]
                : [[seg(c.ep, end), pl, c.p]]),
       [f.toDR.join(' ') || '.', 'DR (' + AX[f.drAxis] + (h ? ', ' + h.name + ',' + h.edges + 'e' : '')
@@ -5874,7 +5880,9 @@ function rowFinish(x, scramble, g, o = {}){
     const fin = f.toDR.concat(f.fin), lin = reduce(x.nm.concat(fin, C.invertSeq(x.im)));
     return { total: lin.length, lin, approx: true,
              lines: [[segOf(x.nm, x.im), o.lab, x.len]],
-             finText: fin.join(' ') || '.' };
+             finText: fin.join(' ') || '.', ...htrSplit(fin),
+             // the HTR count takes the moves the finish cancels with the row's normal side
+             htrMoves: reduce(x.nm.concat(fin.slice(0, htrSplit(fin).htrMoves))).length + x.im.length - x.len };
   }
   return null;
 }
@@ -7362,6 +7370,7 @@ const STAGE_C = { eo:'var(--eo)', rzp:'var(--rzp)', dr:'var(--dr)', htr:'var(--h
 function stageOf(lab){
   if(lab == null) return 'dr';
   if(lab === 'CO') return 'eo';
+  if(/^pseudo DR-\d+c\d+e/.test(lab)) return 'rzp';
   if(/^finish/.test(lab)) return 'fin';
   if(/^HTR/.test(lab)) return 'htr';
   if(/^(wrong-axis EO|EOM|EO\b|EO-0s8d|EO-\ds\dd|sEO|mis-sEO)/.test(lab)) return 'eo';
@@ -7801,7 +7810,7 @@ function coReduce(seq){
   return { coReduce, coRead };
 }
 const { coReduce, coRead } = __coLib();
-const isRzpLab = lab => /^(DR-\d+c\d+e|RZP|\(DR-0c\d+e\)-)/.test(lab);
+const isRzpLab = lab => /^(DR-\d+c\d+e|pseudo DR-\d+c\d+e|RZP|\(DR-0c\d+e\)-)/.test(lab);
 function reconParts(q, f = PREF_DEF){
   let rows = q.lines.slice();
   if(!q.noFin){
