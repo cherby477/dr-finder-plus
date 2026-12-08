@@ -7093,6 +7093,15 @@ const CSS = `
   .sw.on{background:var(--txt)}
   .sw.on span{transform:translateX(13px);background:var(--bg)}
   .dim-t{opacity:.4}
+  .pref-home{display:flex;flex-direction:column;gap:.5rem}
+  .pref-go{display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;column-gap:1rem;
+    text-align:left;padding:.8rem 1rem;border-radius:10px;background:var(--sunk);border:1px solid var(--line);color:var(--txt)}
+  .pref-go:hover{border-color:var(--line2)}
+  .pref-go .pg-n{font-weight:600}
+  .pref-go .pg-d{grid-row:2;color:var(--mut);font-size:.85em;margin-top:.15rem}
+  .pref-go .pg-c{grid-row:1 / span 2;grid-column:2;align-self:center;font-size:1.4rem;color:var(--mut)}
+  .pref-crumb{display:inline-flex;align-items:center;gap:.6rem;font-weight:600}
+  .pref-back{padding:.2rem .5rem}
   .arm-t{border-collapse:collapse;margin:.6rem 0 .4rem;font-size:.9em}
   .arm-t th,.arm-t td{padding:.25rem .6rem;border-bottom:1px solid var(--line, rgba(128,128,128,.25));text-align:left;vertical-align:top}
   .arm-t th{color:var(--mut);font-weight:500}
@@ -8020,9 +8029,10 @@ export default function DRFinderPlus(){
   const spanGet = f => f === 'dr' ? { on: spanOn, n: span } : fspan[f];
   const spanSet = (f, v) => { if(f === 'dr'){ if(v.on !== undefined) setSpanOn(v.on); if(v.n !== undefined) setSpan(v.n); }
                               else setFspan(o => ({ ...o, [f]: { ...o[f], ...v } })); };
+  // the same "Details" row as the DR stage of the DR tab (no switch on the row itself)
   const spanOpener = f => (
-    <Opener label="From one RZP" sw={{ on: spanGet(f).on, onChange: v => spanSet(f, { on: v }) }}
-            count={'shortest +' + spanGet(f).n} onClick={()=>setOpenSpan(f)}/>);
+    <Opener label="Details" onClick={()=>setOpenSpan(f)}
+            count={spanGet(f).on ? <span className="cnt-s">{'from one RZP +' + spanGet(f).n}</span> : 'default'}/>);
   // quarter turns allowed in every finish after a DR, by corner subset: 'min' (the lower
   // bound only), 'p2' (bound + 2) or 'any'
   // 0c0 and 4a1 by bad edges, as their lower bound depends on them; with the bound shown
@@ -8051,6 +8061,7 @@ export default function DRFinderPlus(){
   const QT_ROWS = [['0c0,0e'],['0c0,2-8e'],['4a1,4e'],['4a1,0-2e'],['4a2'],['4b2'],['0c3'],['4a3','4b3'],['2c3'],
                    ['0c4'],['4a4','4b4'],['2c4'],['4b5'],['2c5']];
   const [openPref,setOpenPref]=useState(false);
+  const [prefPage,setPrefPage]=useState(null);   // null: the Settings home, or one group
   const [pref,setPrefRaw]=useState(() => {
     try{ const v = JSON.parse(localStorage.getItem('drfp-settings') || 'null');
          if(v && typeof v === 'object'){
@@ -8763,7 +8774,7 @@ export default function DRFinderPlus(){
               </div>
               {rows.length>n &&
                 <button type="button" className="more" onClick={()=>setShow({...show,[name]:n+100})}>
-                  Show {Math.min(100,rows.length-n)} more</button>}
+                  +{Math.min(100,rows.length-n)}</button>}
             </>}
       </div>
     );
@@ -8931,13 +8942,13 @@ export default function DRFinderPlus(){
       {g.opt.length > 1 && (
         <button type="button" className="fold" onClick={() => setOpenOpt({ ...openOpt, [id]: !openOpt[id] })}>
           <Car open={openOpt[id]}/>
-          {openOpt[id] ? 'Hide' : 'Show'} {g.opt.length - 1} more at {g.best} moves</button>)}
+          +{g.opt.length - 1} at {g.best}</button>)}
       {openOpt[id] && g.opt.slice(1).map((q, i) => (
         <SolCard pref={prefR} key={i} q={q} onCopy={k => copyQ(id + ':o' + i, q, k)} copied={cpOf(id + ':o' + i)}/>))}
       {g.plus.length > 0 && (
         <button type="button" className="fold" onClick={() => setOpenPlus({ ...openPlus, [id]: !openPlus[id] })}>
           <Car open={openPlus[id]}/>
-          {openPlus[id] ? 'Hide' : 'Show'} {g.plus.length} at {g.best + 1} moves</button>)}
+          {g.plus.length} at {g.best + 1}</button>)}
       {openPlus[id] && g.plus.map((q, i) => (
         <SolCard pref={prefR} key={i} q={q} onCopy={k => copyQ(id + ':p' + i, q, k)} copied={cpOf(id + ':p' + i)}/>))}
     </section>
@@ -8977,7 +8988,7 @@ export default function DRFinderPlus(){
 
       <header className="top">
         <h1>DR finder Plus</h1>
-        <button type="button" className="ghost top-set" onClick={()=>setOpenPref(true)} aria-label="Settings" title="Settings">
+        <button type="button" className="ghost top-set" onClick={()=>{ setPrefPage(null); setOpenPref(true); }} aria-label="Settings" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -9163,7 +9174,7 @@ export default function DRFinderPlus(){
         </Route>)}
 
         {stab==='ps' && (
-        <Route title="Pseudo DR" flow="EO or EO-0s8d → RZP → pseudo DR" on={on.pseudo}
+        <Route title="pseudo DR" flow="EO or EO-0s8d → RZP → pseudo DR" on={on.pseudo}
                open={openPs} onOpen={()=>setOpenPs(v=>!v)}>
           <Branch name="EO" on={psLaneN} setOn={setPsLaneN}
                   open={psOpenN} onOpen={()=>setPsOpenN(v=>!v)}>
@@ -9182,7 +9193,7 @@ export default function DRFinderPlus(){
             </Stage>
             <RzpStage r={psRZ} eoTop={psEo0} onTrg={()=>setOpenTrg('psz')}/>
           </Branch>
-          <Stage k="dr" name="Pseudo DR">
+          <Stage k="dr" name="pseudo DR">
             <Slider label="Max moves" value={lim.pseudo} max={CAP.pseudo} color="var(--dr)"
                     onChange={v=>setLim({...lim, pseudo:v})}/>
             {spanOpener('ps')}
@@ -9229,12 +9240,12 @@ export default function DRFinderPlus(){
 
           {on.pseudo && (psRoute && !(capOf('ps') && psRoute.total > capOf('ps'))
             ? <section className="rcard">
-                <div className="rcard-hd"><h2>{nmT('Pseudo DR')}</h2>
+                <div className="rcard-hd"><h2>{nmT('pseudo DR')}</h2>
                   <span className="best"><b>{psRoute.total}</b> moves</span></div>
                 {psStale && staleNote && <p className="stat">Settings changed since the search.</p>}
                 <SolCard pref={prefR} q={psRoute} onCopy={k => copyQ('ps', psRoute, k)} copied={cpOf('ps')}/>
               </section>
-            : <Empty name="Pseudo DR" msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
+            : <Empty name="pseudo DR" msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
                                           : psRoute ? overMsg(capOf('ps')) : 'No solution'}/>)}
 
           {zcOn && zcOnR && (zcRoute && zcRoute.all.length
@@ -9256,7 +9267,7 @@ export default function DRFinderPlus(){
                 {zcBest.rows.length > 5 && (
                   <button type="button" className="fold" onClick={() => setOpenOpt({ ...openOpt, zc: !openOpt.zc })}>
                     <Car open={openOpt.zc}/>
-                    {openOpt.zc ? 'Hide' : 'Show'} {zcBest.rows.length - 5} more at {zcBest.len} moves</button>)}
+                    +{zcBest.rows.length - 5} at {zcBest.len}</button>)}
               </section>
             : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
         </>}
@@ -9274,19 +9285,32 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenPref(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>Settings</span>
+            {prefPage != null
+              ? <span className="pref-crumb"><button type="button" className="ghost pref-back" onClick={()=>setPrefPage(null)}>&lsaquo; Settings</button>{prefPage}</span>
+              : <span>Settings</span>}
             <button type="button" className="ghost" onClick={()=>setPref({ ...PREF_DEF })}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenPref(false)}>&times;</button>
           </div>
           <div className="modal-body pref">
-            <h3>Names</h3>
+            {prefPage == null && (<div className="pref-home">
+              <button type="button" className="pref-go" onClick={()=>setPrefPage('Names')}>
+                <span className="pg-n">Names</span><span className="pg-d">Other names for DR-Xs and pseudo DR</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+              <button type="button" className="pref-go" onClick={()=>setPrefPage('Recon')}>
+                <span className="pg-n">Recon</span><span className="pg-d">How the recon is written: comments, counts, labels, RZP, layout</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+              <button type="button" className="pref-go" onClick={()=>setPrefPage('Display')}>
+                <span className="pg-n">Display</span><span className="pg-d">(?) notes, theme, text and object size, columns</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+              <button type="button" className="pref-go" onClick={()=>setPrefPage('Search')}>
+                <span className="pg-n">Search</span><span className="pg-d">How many rows are finished per family</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+            </div>)}
+            {prefPage === 'Names' && (<>
             <div className="prow"><span>DR-Xs</span>
               <Seg small raw value={NAMES.xs} onChange={v=>setPref({ nameXs: v })}
                    options={NAME_OPTS.xs.map(n => [n, n])}/></div>
             <div className="prow"><span>pseudo DR</span>
               <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
                    options={NAME_OPTS.ps.map(n => [n, n])}/></div>
-            <h3>Recon</h3>
+            </>)}
+            {prefPage === 'Recon' && (<>
             <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
             <div className="prow"><span>Comment mark</span>
               <input type="text" className="pin" value={pref.mark} maxLength={4}
@@ -9326,7 +9350,7 @@ export default function DRFinderPlus(){
             <h4>RZP</h4>
             <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })}>RZP on its own line</Check>
             <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
-              <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })}>With , after the RZP</Check></div>
+              <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })}>Comma after the RZP</Check></div>
 
             <h4>DR</h4>
             <div className="prow"><span>DR label</span>
@@ -9353,7 +9377,8 @@ export default function DRFinderPlus(){
                 htrMoves: 7, fin: [], total: 22,
                 lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre>
 
-            <h3>Display</h3>
+            </>)}
+            {prefPage === 'Display' && (<>
             <Check on={pref.helpOn !== false} onChange={v=>setPref({ helpOn: v })}>Show (?) notes</Check>
             <div className={'prow' + (pref.helpOn !== false ? '' : ' dis')}><span>(?) language</span>
               <Seg small raw value={pref.helpLang === 'ja' ? 'ja' : 'en'} onChange={v=>setPref({ helpLang: v })}
@@ -9376,13 +9401,15 @@ export default function DRFinderPlus(){
               <Seg small inline value={pref.layout} onChange={v=>setPref({ layout: v })}
                    options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
 
-            <h3>Search</h3>
+            </>)}
+            {prefPage === 'Search' && (<>
             <div className="prow"><span>{nmT('DR-Xs rows finished per family')}</span>
               <Seg small inline value={pref.feMax} onChange={v=>setPref({ feMax: v })}
                    options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
             <div className="prow"><span>DR-0cXe rows finished per family</span>
               <Seg small inline value={pref.zcMax || 120} onChange={v=>setPref({ zcMax: v })}
                    options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
+            </>)}
           </div>
         </div>
       </div>)}
@@ -9614,12 +9641,13 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenSpan(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>From one {openSpan === 'xs' ? 'RZP-Xs' : 'RZP'} ({nmT(({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[openSpan])})</span>
+            <span>{nmT(({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[openSpan])} details</span>
             <button type="button" className="ghost" onClick={()=>spanSet(openSpan, { on: false, n: 1 })}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenSpan(false)}>&times;</button>
           </div>
           <div className="modal-body">
-            <div className="dsec-hd"><span>on</span><Switch on={spanGet(openSpan).on} onChange={v=>spanSet(openSpan, { on: v })} label="From one RZP"/></div>
+            <div className="dsec-hd"><h3 className="chk-l">From one {openSpan === 'xs' ? 'RZP-Xs' : 'RZP'}<Help k="span" name="From one RZP"/></h3>
+              <Switch on={spanGet(openSpan).on} onChange={v=>spanSet(openSpan, { on: v })} label="From one RZP"/></div>
             <div className={spanGet(openSpan).on ? '' : 'dis'}>
               <Seg value={spanGet(openSpan).n} onChange={v=>spanSet(openSpan, { n: v })} options={[0, 1, 2, 3].map(n => [n, 'shortest +' + n])}/>
             </div>
