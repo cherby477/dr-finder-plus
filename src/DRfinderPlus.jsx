@@ -8449,10 +8449,9 @@ export default function DRFinderPlus(){
     // say so rather than guess
     let cur = est - used;
     if(E.f > 0.05) cur = Math.max(cur, used * (1 - E.f) / E.f);
-    if(cur <= 0) return ' \u00b7 taking longer than usual';
-    let rest = 0; for(let k = E.i + 1; k < E.jobs.length; k++) rest += E.estOf(E.jobs[k]);
-    const left = Math.max(1, Math.round(cur + rest));
-    return ' \u00b7 about ' + (left < 60 ? left + ' s' : Math.floor(left / 60) + ' min ' + (left % 60) + ' s') + ' left';
+    if(cur <= 0) return '';
+    // the time left is no longer shown (asked to remove it); the estimate is kept for later
+    return '';
   };
   // a random-state scramble in the WCA FMC form, put in the scramble box
   const [rndBusy,setRndBusy]=useState(false);
