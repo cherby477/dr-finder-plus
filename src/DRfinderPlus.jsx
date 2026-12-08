@@ -6543,8 +6543,102 @@ function cancelSeq(a){                     // merge neighbouring turns of one fa
     else o.push(m); }
   return o;
 }
+// A small two-phase solver of its own (Kociemba's method), so a scramble needs only small
+// tables (about half a second to build) and not the DR search's.  Phase 1 reaches the
+// domino group <U, D, R2, L2, F2, B2> (corners oriented, F/B-axis EO, E-slice edges in the
+// E slice); phase 2 solves inside it.  Each phase has two pruning tables of about a
+// million entries.
+let TP = null;
+function tpTables(){
+  if(TP) return TP;
+  const MV = C.MOVES, NM = MV.length;
+  const P2 = ['U', "U'", 'U2', 'D', "D'", 'D2', 'R2', 'L2', 'F2', 'B2'].map(m => MV.indexOf(m));
+  const fact = [1, 1, 2, 6, 24, 120, 720, 5040, 40320];
+  const permIdx = (a, n) => { let r = 0; for(let i = 0; i < n; i++){ let c = 0;
+    for(let j = i + 1; j < n; j++) if(a[j] < a[i]) c++; r += c * fact[n - 1 - i]; } return r; };
+  const permAt = (r, n) => { const pool = [...Array(n).keys()], a = [];
+    for(let i = 0; i < n; i++){ const f = fact[n - 1 - i], k = Math.floor(r / f); r %= f; a.push(pool.splice(k, 1)[0]); } return a; };
+  // slice: the 4 slots that hold E-slice edges (pieces 8-11), as one of 495 combinations
+  const combs = [], cIdx = new Map();
+  for(let m = 0; m < 4096; m++){ let c = 0; for(let i = 0; i < 12; i++) c += (m >> i) & 1;
+    if(c === 4){ cIdx.set(m, combs.length); combs.push(m); } }
+  // phase 1 move tables
+  const twM = new Uint16Array(2187 * NM), flM = new Uint16Array(2048 * NM), slM = new Uint16Array(495 * NM);
+  const twDec = t => { const a = []; let s2 = 0; for(let i = 0; i < 7; i++){ a.push(t % 3); s2 += t % 3; t = Math.floor(t / 3); } a.push((3 - s2 % 3) % 3); return a; };
+  const twEnc = a => { let t = 0; for(let i = 6; i >= 0; i--) t = t * 3 + a[i]; return t; };
+  const flDec = f => { const a = []; let s2 = 0; for(let i = 0; i < 11; i++){ a.push(f & 1); s2 ^= f & 1; f >>= 1; } a.push(s2); return a; };
+  const flEnc = a => { let f = 0; for(let i = 10; i >= 0; i--) f = f * 2 + a[i]; return f; };
+  MV.forEach((m, k) => {
+    const cs = C.CPERM[m], ct = C.CTW[m], es = C.EPERM[m], ef = C.EFLIP[m][2];
+    for(let t = 0; t < 2187; t++){ const a = twDec(t), b = []; for(let p = 0; p < 8; p++) b.push((a[cs[p]] + ct[p]) % 3); twM[t * NM + k] = twEnc(b); }
+    for(let f = 0; f < 2048; f++){ const a = flDec(f), b = []; for(let p = 0; p < 12; p++) b.push(a[es[p]] ^ ef[p]); flM[f * NM + k] = flEnc(b); }
+    for(let c = 0; c < 495; c++){ const mm = combs[c]; let n = 0; for(let p = 0; p < 12; p++) if((mm >> es[p]) & 1) n |= 1 << p; slM[c * NM + k] = cIdx.get(n); }
+  });
+  const slGoal = cIdx.get(0xF00);
+  const bfs = (na, nb, mA, mB, moves, startA, startB) => {
+    const T = new Int8Array(na * nb).fill(-1); let fr = [startA * nb + startB]; T[fr[0]] = 0;
+    for(let d = 0; fr.length; d++){ const nf = [];
+      for(const x of fr){ const ia = Math.floor(x / nb), ib = x % nb;
+        for(const k of moves){ const y = mA[ia * NM + k] * nb + mB[ib * NM + k]; if(T[y] < 0){ T[y] = d + 1; nf.push(y); } } }
+      fr = nf; }
+    return T; };
+  const all = [...Array(NM).keys()];
+  const twSl = bfs(2187, 495, twM, slM, all, 0, slGoal), flSl = bfs(2048, 495, flM, slM, all, 0, slGoal);
+  // phase 2: corner permutation, the 8 U/D-layer edges, the 4 E-slice edges (24)
+  const cpM = new Uint16Array(40320 * NM), epM = new Uint16Array(40320 * NM), spM = new Uint8Array(24 * NM);
+  for(const k of P2){ const m = MV[k], cs = C.CPERM[m], es = C.EPERM[m];
+    for(let r = 0; r < 40320; r++){ const a = permAt(r, 8);
+      cpM[r * NM + k] = permIdx(cs.map(q => a[q]), 8);
+      epM[r * NM + k] = permIdx([...Array(8).keys()].map(p => a[es[p]]), 8); }
+    for(let r = 0; r < 24; r++){ const a = permAt(r, 4); spM[r * NM + k] = permIdx([8, 9, 10, 11].map(p => a[es[p] - 8]), 4); } }
+  const cpSp = bfs(40320, 24, cpM, spM, P2, 0, 0), epSp = bfs(40320, 24, epM, spM, P2, 0, 0);
+  return TP = { MV, NM, P2, twM, flM, slM, slGoal, twSl, flSl, cpM, epM, spM, cpSp, epSp, permIdx, cIdx };
+}
+// solve a state; `ok(sol)` vets a whole solution; stops at `want` moves or after `ms`
+function twoPhase(st, ok, want, ms){
+  const T = tpTables(), { MV, NM, P2 } = T, t0 = Date.now();
+  const AXF = MV.map(m => C.FACE_AXIS[m[0]]), FACE = MV.map(m => m[0]);
+  const tw0 = (() => { let t = 0; for(let i = 6; i >= 0; i--) t = t * 3 + st.co[i]; return t; })();
+  const fl0 = (() => { let f = 0; for(let i = 10; i >= 0; i--) f = f * 2 + st.eo[2][i]; return f; })();
+  const sl0 = (() => { let m = 0; for(let p = 0; p < 12; p++) if(st.ep[p] >= 8) m |= 1 << p; return T.cIdx.get(m); })();
+  let best = null;
+  const p1 = [], p2 = [];
+  // the same face twice, or an opposite face after its partner in the "wrong" order, is redundant
+  const skip = (prev, k) => prev >= 0 && (FACE[prev] === FACE[k] || (AXF[prev] === AXF[k] && 'DLB'.includes(FACE[prev])));
+  const phase2 = (cp, ep, sp, rem, prev) => {
+    if(cp === 0 && ep === 0 && sp === 0){
+      const sol = p1.concat(p2).map(k => MV[k]);
+      if(ok(sol) && (!best || sol.length < best.length)) best = sol;
+      return true; }
+    if(rem === 0 || Math.max(T.cpSp[cp * 24 + sp], T.epSp[ep * 24 + sp]) > rem) return false;
+    for(const k of P2){ if(skip(prev, k)) continue;
+      p2.push(k);
+      const r = phase2(T.cpM[cp * NM + k], T.epM[ep * NM + k], T.spM[sp * NM + k], rem - 1, k);
+      p2.pop(); if(r && best && best.length <= want) return true; }
+    return false; };
+  const stop = () => best && (best.length <= want || Date.now() - t0 > ms);
+  const phase1 = (tw, fl, sl, rem, prev) => {
+    if(stop()) return;
+    if(rem === 0){
+      if(tw || fl || sl !== T.slGoal) return;
+      // a phase-1 path ending in a phase-2 move would be found shorter; skip it
+      if(prev >= 0 && P2.includes(prev) && p1.length) return;
+      const s2 = C.applySeq(st, p1.map(k => MV[k]));
+      const cp = T.permIdx(s2.cp, 8), ep = T.permIdx(Array.from(s2.ep).slice(0, 8), 8),
+            sp = T.permIdx(Array.from(s2.ep).slice(8).map(x => x - 8), 4);
+      // phase 2 is kept short (12): a long one is slow to rule out, and another phase-1
+      // path nearly always gives a shorter whole
+      const cap = Math.min(12, (best ? best.length - 1 : 24) - p1.length);
+      for(let d = 0; d <= cap && !stop(); d++) if(phase2(cp, ep, sp, d, prev)) break;
+      return; }
+    if(Math.max(T.twSl[tw * 495 + sl], T.flSl[fl * 495 + sl]) > rem) return;
+    for(let k = 0; k < NM; k++){ if(skip(prev, k)) continue;
+      p1.push(k); phase1(T.twM[tw * NM + k], T.flM[fl * NM + k], T.slM[sl * NM + k], rem - 1, k); p1.pop();
+      if(stop()) return; } };
+  for(let d = 0; d <= 12 && !stop(); d++) phase1(tw0, fl0, sl0, d, -1);
+  return best;
+}
 function randomScramble(opt){
-  // stop at a middle part of `want` moves or fewer, or once one is found and `ms` has passed
   // random numbers from the browser's cryptographic source where there is one
   const cr = typeof crypto !== 'undefined' && crypto.getRandomValues
     ? () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296 : Math.random;
@@ -6552,30 +6646,13 @@ function randomScramble(opt){
   const X = randomState(o.rnd);
   const Pi = C.applySeq(C.initState(), C.invertSeq(FMC_PAD));
   const M = S.compose(S.compose(Pi, X), Pi);          // the state the middle part makes
-  const t0 = Date.now(); let best = null;
-  const ok = mid => mid.length && C.FACE_AXIS[mid[0][0]] !== C.FACE_AXIS.F
-                    && C.FACE_AXIS[mid[mid.length - 1][0]] !== C.FACE_AXIS.R;
-  const done = () => best && (best.length <= o.want || Date.now() - t0 > o.ms);
-  // a 12-move DR search takes seconds, so it runs only when nothing was found by 11
-  for(let d = 1; d <= 12 && !done() && !(best && d >= 12); d++){
-    const L = search(M, { max: d, goal: 'DR', niss: false }).filter(x => x.len === d && !x.im.length);
-    for(const x of L){
-      if(done()) break;
-      const cap = best ? best.length - 1 - d : 30 - d;
-      if(cap < 0) break;
-      const st = C.applySeq(M, x.nm);
-      const r = S.solveFinish(S.toDomino(st, x.axis), 8, cap);
-      if(r.len < 0) continue;
-      for(const f of r.sols){
-        const sol = cancelSeq(x.nm.concat(S.fromDomino(f, x.axis)));
-        const mid = C.invertSeq(sol);
-        if(!ok(mid)) continue;
-        if(!best || mid.length < best.length) best = mid;
-      }
-    }
-  }
-  if(!best) return null;
-  return FMC_PAD.concat(best, FMC_PAD).join(' ');
+  // the middle part is the inverse of the solution: its first move (the solution's last)
+  // off the F/B axis, its last move (the solution's first) off the R/L axis
+  const ok = sol => sol.length && C.FACE_AXIS[sol[0][0]] !== C.FACE_AXIS.R
+                    && C.FACE_AXIS[sol[sol.length - 1][0]] !== C.FACE_AXIS.F;
+  const sol = twoPhase(M, ok, o.want, o.ms);
+  if(!sol) return null;
+  return FMC_PAD.concat(C.invertSeq(sol), FMC_PAD).join(' ');
 }
 function run(scramble, opts){
   const o = Object.assign({ goals:['DR'], max:{}, niss:true, axes:[0,1,2],
@@ -6783,6 +6860,48 @@ const __Wpend = new Map();
 // search does not pay for them.  A search started meanwhile waits for at most the one
 // family being built.
 const __warmQ = ['DR', 'fe1s', 'pseudo', '0c2e', '0c4e'];   // fe2s, fe3s share fe1s's tables
+// Random scrambles come from a worker of their own, so a search or the table building in
+// the main worker never holds them up.  It starts building its tables when the page opens
+// and keeps three scrambles made ahead; a press of Random takes one at once and the worker
+// makes the next.
+let __SW = null, __SWbroken = false, __SWseq = 0;
+const __SWpend = new Map(), __scrQ = [];
+// the scrambles made ahead are also kept in the browser, so on the next visit the first
+// press of Random is answered at once (each one is used only once)
+const SCRQ_KEY = 'drfp-scrq';
+const scrQSave = () => { try{ localStorage.setItem(SCRQ_KEY, JSON.stringify(__scrQ)); }catch(e){} };
+try{ const q = JSON.parse(localStorage.getItem(SCRQ_KEY) || '[]');
+     if(Array.isArray(q)) for(const t of q) if(typeof t === 'string' && /^R' U' F .+ R' U' F$/.test(t)) __scrQ.push(t); }catch(e){}
+let __scrFilling = null;
+function scrWorker(){
+  if(__SW || __SWbroken) return __SW;
+  try{
+    const src = __drEngine.toString() + '\n__drEngine();\n' + __coLib.toString() + '\n' + __drJob.toString()
+              + '\n(' + __drWorkerMain.toString() + ')();';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type:'text/javascript' })));
+    w.onmessage = ev => { const m = ev.data, p = __SWpend.get(m.id);
+      if(!p || 'progress' in m || 'frac' in m) return;
+      __SWpend.delete(m.id); if(m.ok) p.res(m.out); else p.rej(new Error('scramble')); };
+    w.onerror = ev => { if(ev && ev.preventDefault) ev.preventDefault();
+      __SWbroken = true; __SW = null; try{ w.terminate(); }catch(e){}
+      const ps = [...__SWpend.values()]; __SWpend.clear(); for(const p of ps) p.rej(new Error('scramble')); };
+    __SW = w;
+  }catch(e){ __SWbroken = true; __SW = null; }
+  return __SW;
+}
+function scrMake(){
+  const w = scrWorker();
+  if(!w) return callEngine('scramble', {});        // no second worker: the main one, or the page
+  return new Promise((res, rej) => { const id = ++__SWseq; __SWpend.set(id, { res, rej });
+    w.postMessage({ id, op:'scramble', a:{} }); });
+}
+// keep three made ahead (one job at a time)
+function scrFill(){
+  if(__scrFilling || __scrQ.length >= 3) return __scrFilling;
+  __scrFilling = scrMake().then(t => { __scrFilling = null; if(t){ __scrQ.push(t); scrQSave(); } scrFill(); return t; },
+                                e => { __scrFilling = null; throw e; });
+  return __scrFilling;
+}
 let __warmOn = false;
 function engineWarm(){
   if(__warmOn) return;
@@ -6793,7 +6912,12 @@ function engineWarm(){
     const g = __warmQ.shift();
     callEngine('warm', { g }).then(next, next);
   };
-  if(engineWorker()) setTimeout(next, 300);
+  // the scramble worker goes first (its tables are small), so Random is ready within about
+  // a second; the search tables are built after that, without the two competing for the CPU
+  let started = false;
+  const start = () => { if(started) return; started = true; if(engineWorker()) setTimeout(next, 50); };
+  try{ const f = scrFill(); if(f) f.then(start, start); else start(); }catch(e){ start(); }
+  setTimeout(start, 4000);
 }
 function engineWorker(){
   if(__W || __Wbroken) return __W;
@@ -6882,7 +7006,7 @@ const CSS = `
 
   /* top: title, then the scramble with its Search button and progress */
   .top{display:flex;align-items:center;gap:.9rem;margin-bottom:.9rem}
-  .top h1{font-size:1.15rem;font-weight:700;margin:0;letter-spacing:-.01em}
+  .top h1{font-size:1.75rem;font-weight:700;margin:0;letter-spacing:-.015em;line-height:1.15}
   .top p{margin:0;color:var(--mut);font-size:.85rem}
   .scr{margin-bottom:1.3rem}
   .scr-box{position:relative;display:flex;align-items:stretch;background:var(--sunk);
@@ -8190,9 +8314,11 @@ export default function DRFinderPlus(){
   // a random-state scramble in the WCA FMC form, put in the scramble box
   const [rndBusy,setRndBusy]=useState(false);
   const randomScr = () => {
+    if(__scrQ.length){ setScr(__scrQ.shift()); scrQSave(); scrFill(); return; }
     setRndBusy(true);
-    callEngine('scramble', {}).then(t => { if(t) setScr(t); })
-      .catch(() => {}).finally(() => setRndBusy(false));
+    const wait = () => (scrFill() || Promise.resolve()).then(() => {
+      if(__scrQ.length){ setScr(__scrQ.shift()); scrQSave(); scrFill(); } });
+    wait().catch(() => scrMake().then(t => t && setScr(t))).catch(() => {}).finally(() => setRndBusy(false));
   };
   const stop = () => { stopRef.current = true; stopEngine(); };
   // only: { dr, xs, ps, zc } - search again just those parts, for the scramble of the
@@ -8812,7 +8938,7 @@ export default function DRFinderPlus(){
       <div className="shell">
 
       <header className="top">
-        <h1>DR finder plus</h1>
+        <h1>DR finder Plus</h1>
         <button type="button" className="ghost top-set" onClick={()=>setOpenPref(true)} aria-label="Settings" title="Settings">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>

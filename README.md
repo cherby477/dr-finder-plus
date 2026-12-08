@@ -1,4 +1,4 @@
-# DR finder plus
+# DR finder Plus
 
 A DR search tool for Rubik's Cube FMC (fewest moves). It finds DRs (domino reductions) for a scramble, reads each one as a step-by-step solution (EO → RZP → DR and other routes), and finishes it.
 
