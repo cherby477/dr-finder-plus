@@ -7794,10 +7794,10 @@ function Opener({ label, count, onClick, sw }){
 }
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
-const PREF_VER = 3;
+const PREF_VER = 4;
 const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
-                   seoName:'Slice EO', seoOther:'', misName:'misoriented sEO', misOther:'',
+                   seoName:'Slice EO', seoOther:'', misName:'misoriented Slice EO', misOther:'',
                    drLabel:'bare', rzpOwn:true, rzpComma:false,
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
@@ -8149,8 +8149,11 @@ export default function DRFinderPlus(){
            if(!v.ver || v.ver < PREF_VER){
              if(v.rzpLine){ v.rzpOwn = v.rzpLine === 'line'; v.rzpComma = v.rzpLine === 'comma'; }
              if(!v.ver || v.ver < 2){ delete v.htrLine; delete v.fixName; }
-             delete v.rzpLine; delete v.label; delete v.famLabel;
-             delete v.seoName; delete v.eoAx; delete v.eoAxF;
+             // the misoriented slice EO's default name became the full one
+             if(!v.ver || v.ver < 4){ if(v.misName === 'misoriented sEO') v.misName = 'misoriented Slice EO'; }
+             // (version 3's own clean-up: later versions keep these choices)
+             if(!v.ver || v.ver < 3){ delete v.rzpLine; delete v.label; delete v.famLabel;
+                                      delete v.seoName; delete v.eoAx; delete v.eoAxF; }
              v.ver = PREF_VER;
            }
            return { ...PREF_DEF, ...v }; } }catch(e){}
@@ -9392,7 +9395,7 @@ export default function DRFinderPlus(){
           <div className="modal-body pref">
             {prefPage == null && (<div className="pref-home">
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Names')}>
-                <span className="pg-n">Names</span><span className="pg-d">Other names for DR-Xs and pseudo DR</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+                <span className="pg-n">Names</span><span className="pg-d">Other names for DR-Xs, pseudo DR, Slice EO and misoriented Slice EO</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Recon')}>
                 <span className="pg-n">Recon</span><span className="pg-d">How the recon is written: comments, counts, labels, RZP, layout</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
               <button type="button" className="pref-go" onClick={()=>setPrefPage('Display')}>
@@ -9407,6 +9410,19 @@ export default function DRFinderPlus(){
             <div className="prow"><span>pseudo DR</span>
               <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
                    options={NAME_OPTS.ps.map(n => [n, n])}/></div>
+            <div className="prow"><span>Slice EO</span>
+              <Seg small inline value={pref.seoName} onChange={v=>setPref({ seoName: v })}
+                   options={[['Slice EO','Slice EO'],['sEO','sEO'],['other','other']]}/></div>
+            <div className={'prow sub-set' + (pref.seoName === 'other' ? '' : ' dis')}><span>other</span>
+              <input type="text" className="pin wide" value={pref.seoOther || ''} aria-label="Slice EO name"
+                     onChange={e=>setPref({ seoOther: e.target.value })}/></div>
+            <div className="prow"><span>misoriented Slice EO</span>
+              <Seg small inline value={pref.misName} onChange={v=>setPref({ misName: v })}
+                   options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
+                             ['mis-sEO','mis-sEO'],['other','other']]}/></div>
+            <div className={'prow sub-set' + (pref.misName === 'other' ? '' : ' dis')}><span>other</span>
+              <input type="text" className="pin wide" value={pref.misOther || ''} aria-label="Misoriented slice EO name"
+                     onChange={e=>setPref({ misOther: e.target.value })}/></div>
             </>)}
             {prefPage === 'Recon' && (<>
             <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
@@ -9431,20 +9447,6 @@ export default function DRFinderPlus(){
               <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check>
               <p className="fam-ex"><code>{eoLabel('EO (UD)', { ...pref, eoAx: true })}</code></p>
             </div>
-            <div className="prow"><span>Slice EO</span>
-              <Seg small inline value={pref.seoName} onChange={v=>setPref({ seoName: v })}
-                   options={[['Slice EO','Slice EO'],['sEO','sEO'],['other','other']]}/></div>
-            <div className={'prow sub-set' + (pref.seoName === 'other' ? '' : ' dis')}><span>other</span>
-              <input type="text" className="pin wide" value={pref.seoOther || ''} aria-label="Slice EO name"
-                     onChange={e=>setPref({ seoOther: e.target.value })}/></div>
-            <div className="prow"><span>Misoriented slice EO</span>
-              <Seg small inline value={pref.misName} onChange={v=>setPref({ misName: v })}
-                   options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
-                             ['mis-sEO','mis-sEO'],['other','other']]}/></div>
-            <div className={'prow sub-set' + (pref.misName === 'other' ? '' : ' dis')}><span>other</span>
-              <input type="text" className="pin wide" value={pref.misOther || ''} aria-label="Misoriented slice EO name"
-                     onChange={e=>setPref({ misOther: e.target.value })}/></div>
-
             <h4>RZP</h4>
             <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })}>RZP on its own line</Check>
             <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
