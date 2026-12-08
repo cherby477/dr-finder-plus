@@ -3176,8 +3176,14 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
   const g0 = gate ? cpIndex(st.cp) : 0;
   const eoD = eoG ? eoG.lim + EO_SLACK - (eoG.off || 0) : -1;
   const path = [];
+  // a tail ban ({ ax, tail }): ax's quarter turns are allowed, but after the first one at
+  // most `tail` more moves follow (an EO-free trigger at the end)
+  const tb = ban !== null && typeof ban === 'object' ? ban : null;
+  if(tb) ban = null;
+  let tq = -1;
   const dfs = (e, f, c, b, g, rem, lf, lax, used) => {
     if(rem === 0) return;
+    if(tb && tq >= 0 && path.length - tq >= tb.tail) return;
     if(h(e, c, b) > rem) return;
     if(gate && gate[g] > rem) return;
     if(eoD >= 0 && path.length > eoD && e !== 0 && f !== 0) return;
@@ -3218,8 +3224,11 @@ function scanSide(st, a, p, maxLen, onHit, gate, eoG, seed, ban, pr){
         }
       }
       if(pr && path.length <= 2) pk[path.length - 1] = k;
+      const tq0 = tq;
+      if(tb && tq < 0 && AXIS[k] === tb.ax && AMT[k] !== 2) tq = path.length;
       if(!reached) dfs(ne, nf, nc, nb, ng, rem - 1, fc, AXIS[k],
             AXIS[k] === lax ? (used | (1 << FIDX[fc])) : (1 << FIDX[fc]));
+      tq = tq0;
       path.pop();
       if(pr && path.length <= 1) prSet(prTree(pk, path.length, k));
     }
@@ -3506,7 +3515,7 @@ function rootsFor(X, a, lims, trg){
   // an EOM: one axis off the DR axis shows a label that an enabled EO-free row lists for
   // either of its two axes, read on the node or its inverse (EOM is not NISS invariant)
   const efLab = new Set(EOFREE.flatMap((r, i) => !trg || trg[i] ? [r.fb, r.rl] : []));
-  const okEOM = st => [st, S.invert(st)].some(t => pp.some(x => efLab.has(eomLabel(t, x, a))));
+  const okEOM = x => st => [st, S.invert(st)].some(t => efLab.has(eomLabel(t, x, a)));
   // (banned axis, limit) for each stage this pass knows how to start from
   const stages = [];
   if(lims.eo    >= 0){ stages.push([eoRef(a), lims.eo, st => eoIndex(st, a) === 0]);
@@ -3514,10 +3523,13 @@ function rootsFor(X, a, lims, trg){
   // wrong-axis EO (not the EO of axis a): read on the node or its inverse, as the
   // verbaliser does, since it is not NISS invariant
   if(lims.waEo  >= 0)  stages.push([a, lims.waEo, st => W.isWAEO(st, a) || W.isWAEO(S.invert(st), a)]);
-  if(lims.efEom >= 0)  stages.push([-1, lims.efEom, okEOM]);
+  // EOM on axis x: like an EO it ends on x's last quarter turn, and from there on x's
+  // quarter turns may only come in the trigger - the last 4 moves (a "tail" ban)
+  if(lims.efEom >= 0) for(const x of pp) stages.push([{ ax: x, tail: 3 }, lims.efEom, okEOM(x)]);
   if(!stages.length) return [];
   const endsOn = (seq, ban) => {
     if(!seq.length) return true;                 // boundary sits on the other side
+    if(ban !== null && typeof ban === 'object') ban = ban.ax;
     if(ban < 0) return true;                     // EO-free: no axis to pin it to
     const m = seq[seq.length - 1];
     return C.FACE_AXIS[m[0]] === ban && C.MOVE_AMT[m] !== 2;
@@ -3582,7 +3594,7 @@ function searchStaged(scrStr, opt){
     const roots = prIn(0, 0.8, () => rootsFor(X, a, o.lims, o.trg));
     for(const r of roots){
       const sn = seedOf(r.nm), si = seedOf(r.im);
-      const k = stateKey(r.node) + '|' + r.ban + '|' + r.len + '|'
+      const k = stateKey(r.node) + '|' + JSON.stringify(r.ban) + '|' + r.len + '|'
               + (sn ? sn.lf + sn.lax + sn.used : '-') + '|'
               + (si ? si.lf + si.lax + si.used : '-');
       if(!groups.has(k)) groups.set(k, []);
@@ -3790,7 +3802,8 @@ function eofreeRow(a1, a2, enabled, cls){
   const hits = EOFREE_BY_PAIR.get(a1 + '|' + a2);
   if(!hits) return -1;
   for(const i of hits)
-    if((!enabled || enabled[i]) && (!cls || EOFREE[i].rzp.split(' ')[0] === cls)) return i;
+    if((!enabled || enabled[i]) && (!cls || (/fs/.test(cls) ? efFull(EOFREE[i].rzp) === cls
+                                                             : EOFREE[i].rzp.split(' ')[0] === cls))) return i;
   return -1;
 }
 const EOFREE_LEN = [...new Set(EOFREE.flatMap(r => r.t.map(t => t.split(' ').length)))]
@@ -3802,6 +3815,19 @@ function eofreeTail(seq, enabled){
     if(row && (!enabled || enabled[EOFREE.indexOf(row)])) return { len: L, row };
   }
   return null;
+}
+// the fs / fd counts of an EO-free RZP class: flipped slice edges in the slice, flipped
+// DR-layer edges in the DR layers (an edge in its own kind of layer is flipped or not on
+// either axis off d, so either one is read)
+function efFsFd(st, d){
+  const x = (d + 1) % 3;
+  let a = 0, b = 0;
+  for(let p = 0; p < 12; p++){
+    if(!st.eo[x][p]) continue;
+    const sp = C.IN_SLICE[d][st.ep[p]], so = C.IN_SLICE[d][p];
+    if(sp && so) a++; else if(!sp && !so) b++;
+  }
+  return a + 'fs ' + b + 'fd';
 }
 // EO-XsYd read on axis x, for a DR on axis d
 function eomLabel(st, x, d){
@@ -4293,8 +4319,9 @@ function route(nm, im, drAxis, lim, X0){
         if(pos[0] + pos[1] >= total) continue;
         const sAt = stateAt(pos[0], pos[1]), sT = side ? S.invert(sAt) : sAt;
         const lab = [eomLabel(sT, perp2[0], drAxis), eomLabel(sT, perp2[1], drAxis)];
+        // the whole RZP class, fs and fd included (both NISS and axis invariant)
         const m = C.drm(sAt, drAxis);
-        const ri = eofreeRow(lab[0], lab[1], L.efTrg, m.c + 'c' + m.e + 'e');
+        const ri = eofreeRow(lab[0], lab[1], L.efTrg, m.c + 'c' + m.e + 'e ' + efFsFd(sAt, drAxis));
         if(ri >= 0) found = { row: EOFREE[ri], pos, len: pos[0] + pos[1], side, lab };
       }
     if(found && (SF || found.len <= L.efRzp) && drFits(found.len)){
@@ -5146,8 +5173,10 @@ function feFinish(x, scramble, goal, fx = FX_DEF, qt = null, cap = Infinity){
 }
 
 const PS_K = 4;
-const PS_BUDGET = 2500;   // ms for the 3-move finishing pass
-const PS_BUDGET0 = 1500;  // ms for the 1-move ranking pass
+// how many candidates each pseudo DR finishing pass looks at - counts, not time, so a
+// slower device gives the same answer (on test scrambles every candidate fitted: 55-227)
+const PS_N1 = 400;    // the 3-move finishing pass, best-ranked first
+const PS_N0 = 2000;   // the 1-move ranking pass
 const PS_CAND_MAX = 3000; // candidates kept from the EO-first search
 // ---- pseudo DR reached through an EO ----
 // A pseudo DR (colour a, layer L) shows a normal EO on axis 3-a-L and an EO-0s8d on axis L
@@ -5539,13 +5568,11 @@ function pseudoRoute(list, lim, scramble){
   // bound and a ranking; pass 1: 3 moves, best-ranked first, while the time budget lasts;
   // pass 2: 4 moves for the six best-ranked
   // progress: the passes take about 0.2, 0.4 and 0.1 of the bar, by count or by budget
-  const tA = Date.now();
-  list2.forEach((c, i) => { c.est = Date.now() - tA > PS_BUDGET0 ? 99 : tryOne(c, 1, 1);
-    prSet(0.3 + 0.2 * Math.max((i + 1) / list2.length, (Date.now() - tA) / PS_BUDGET0)); });
+  list2.forEach((c, i) => { c.est = i >= PS_N0 ? 99 : tryOne(c, 1, 1);
+    prSet(0.3 + 0.2 * (i + 1) / list2.length); });
   const ranked = list2.slice().sort((u, v) => u.est - v.est || u.p - v.p);
-  const t0 = Date.now();
-  for(let i = 0; i < ranked.length; i++){ if(Date.now() - t0 > PS_BUDGET) break; tryOne(ranked[i], 3);
-    prSet(0.5 + 0.4 * Math.max((i + 1) / ranked.length, (Date.now() - t0) / PS_BUDGET)); }
+  const n1 = Math.min(ranked.length, PS_N1);
+  for(let i = 0; i < n1; i++){ tryOne(ranked[i], 3); prSet(0.5 + 0.4 * (i + 1) / n1); }
   ranked.slice(0, 6).forEach((c, i) => { tryOne(c, PS_K); prSet(0.9 + 0.1 * (i + 1) / Math.min(6, ranked.length)); });
   if(!best) return null;
   const { c, f } = best;
@@ -5891,7 +5918,8 @@ function drRowFinish(x, scramble, qt, brk = null){
   // (a tie in length goes to the one written without a cancellation at the DR joint)
   if(brk && (brk.h1 || brk.ax || brk.h2)) for(const e of cand){
     const top = bb ? bb.lin.length : (best ? best.total : 99) - 1;
-    const cap = top - e.D;
+    // +2: the finish may cancel into the DR's last moves (B + F B' ... is 2 moves shorter)
+    const cap = top - e.D + 2;
     if(cap < 1 || e.lb - BRK_SL > top) continue;
     const r = brkFinish(X0, e.N, e.I, e.dom, a, cap, brk, 1500, S.qtCap(e.dom, qt));
     if(!r || r.lin.length > top) continue;
@@ -6040,6 +6068,132 @@ function zcFinish(x, scramble, set, fx = ZX_DEF, qt = null, cap = Infinity){
                      fin: best.hf.nm.concat(best.hf.fin, C.invertSeq(best.hf.im)) });
 }
 
+// ===== FR subsets (the article "FR subsetの定義・名前の付け方・判断方法") =====
+// The corner FR subset (52) and the edge FR subset (22) of a DR state, read in the DR
+// frame the way the article reads them: column cycles, then the extra checks.  Checked
+// against the definition (classes under FR moves before and after, and mirror): every
+// corner and edge state gets the name of its own class, and the number in the name is
+// its UT count to FR.
+const FRS = (() => {
+  const MV = ['U', 'U2', "U'", 'D', 'D2', "D'"];
+  const mc = {}, me = {};
+  for(const m of MV){ const st = C.applySeq(C.initState(), [m]); mc[m] = Array.from(st.cp); me[m] = Array.from(st.ep.slice(0, 8)); }
+  const postC = (p, m) => p.map((_, k) => p[mc[m][k]]), postE = (p, m) => p.map((_, k) => p[me[m][k]]);
+  const ringCanon = bits => { const n = bits.length; let best = null;
+    for(const b of [bits, bits.slice().reverse()]) for(let r = 0; r < n; r++){
+      const t = b.slice(r).concat(b.slice(0, r)).join(''); if(best === null || t < best) best = t; }
+    return best; };
+  const canon = rs => rs.map(ringCanon).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)).join('・');
+  const cs = t => canon(t.split('・').map(r => r.split('').map(Number)));
+  // column cycle: down the column to the other layer, then to where that piece's partner is
+  const cyc = p => { const pos = new Array(8); p.forEach((x, k) => pos[x] = k);
+    const seen = new Array(8).fill(false), rings = [];
+    for(let s0 = 0; s0 < 8; s0++){ if(seen[s0]) continue; const r = []; let k = s0;
+      while(!seen[k]){ seen[k] = true; r.push(k); const q = (k + 4) % 8; seen[q] = true; r.push(q); k = pos[(p[q] + 4) % 8]; }
+      rings.push(r); }
+    return rings; };
+  // ---- corners ----
+  const sigC = p => { const bad = new Set(H.badPositions(p));
+    let rings = cyc(p).map(r => r.map(k => bad.has(k) ? 1 : 0));
+    if(rings.flat().filter(Boolean).length > 4) rings = rings.map(r => r.map(x => 1 - x));
+    return canon(rings); };
+  const T = [['0c0','00・00・00・00','0c0:0'],['0c0','0000・0000','0c0:2'],['0c3','00・00・0000','0c3:7α'],['0c3','00000000','0c3:7β'],['0c4','00・000000','0c4:6'],
+    ['2c3','00・001001','2c3:3α'],['2c3','00・000011','2c3:3β|2c3:3γ'],['2c3','11・000000','2c3:3δ'],['2c3','00000101','2c3:5'],
+    ['2c4','00・000101','2c4:4α'],['2c4','00001001','2c4:4β|2c4:4γ'],['2c4','0000・0101','2c4:4δ'],['2c4','00000011','2c4:6α|2c4:6β'],['2c4','00・00・0011','2c4:6γ|2c4:6δ'],['2c4','00・11・0000','2c4:6ε'],
+    ['2c5','00010001','2c5:5α'],['2c5','00・00・0101','2c5:5β'],['2c5','0000・0011','2c5:7α|2c5:7β'],['2c5','00・00・00・11','2c5:7γ'],
+    ['4a1','01010101','4a1:1'],['4a1','00110011','4a1:3α|4a1:3β'],['4a1','00・00・1111','4a1:5'],['4a1','11・11・0000','4a1:5'],
+    ['4a2','00・00・11・11','4a2:4α'],['4a2','0000・1111','4a2:4β'],['4a2','0101・0101','4a2:6α'],['4a2','0011・0011','4a2:6β|4a2:6γ'],
+    ['4a3','00101101',':5α'],['4a3','00・11・0011',':5β'],['4a3','00001111',':5γ'],['4a3','0011・0101',':7'],
+    ['4a4','00101011',':6α'],['4a4','00・001111',':6β'],['4a4','11・000011',':6β'],
+    ['4b2','00・11・0101','4b2:2α'],['4b2','0011・0011','4b2:2β'],['4b2','00・011011','4b2:4α'],['4b2','11・001001','4b2:4α'],['4b2','00010111','4b2:4β|4b2:4γ'],
+    ['4b5','00・010111','4b5:5α'],['4b5','11・000101','4b5:5α'],['4b5','00011011','4b5:5β'],['4b5','00100111','4b5:5β']];
+  const TAB = new Map();
+  for(const [h, t, n] of T) for(const hh of h === '4a3' ? ['4a3','4b3'] : h === '4a4' ? ['4a4','4b4'] : [h])
+    TAB.set(hh + '|' + cs(t), n.startsWith(':') ? hh + n : n);
+  const has = (t, list) => list.some(x => cs(x) === t);
+  // NISS partners: read again after U2, or after a quarter turn (4b2: both)
+  const resolve = (p, n) => {
+    if(!n || !n.includes('|')) return n;
+    const a = n.split('|')[0], h = a.split(':')[0];
+    const u2 = sigC(postC(p, 'U2')), q = sigC(postC(p, 'U'));
+    if(h === '2c3') return has(u2, ['00・000011','11・000000']) ? '2c3:3β' : '2c3:3γ';
+    if(a === '2c4:4β') return has(u2, ['00001001','0000・0101','00・00・0011']) ? '2c4:4β' : '2c4:4γ';
+    if(a === '2c4:6α') return has(u2, ['00000011','00・00・0011','00・11・0000']) ? '2c4:6α' : '2c4:6β';
+    if(a === '2c4:6γ') return has(u2, ['00000011','00・11・0000']) ? '2c4:6γ' : '2c4:6δ';
+    if(h === '2c5') return has(u2, ['00010001','00・00・0101']) ? '2c5:7α' : '2c5:7β';
+    if(h === '4a1') return has(q, ['0011・0011','00・11・0101','00・00・11・11','0000・1111']) ? '4a1:3α' : '4a1:3β';
+    if(h === '4a2') return has(q, ['0011・0101','00・11・0011','00・00・1111','11・11・0000']) ? '4a2:6β' : '4a2:6γ';
+    if(h === '4b2'){
+      if(has(u2, ['00・011011','11・001001'])) return '4b2:4β';
+      if(has(u2, ['00・11・0101','0011・0011'])) return '4b2:4γ';
+      return has(q, ['00000101','00110011','00・00・1111','11・11・0000']) ? '4b2:4β' : '4b2:4γ';
+    }
+    return n;
+  };
+  const corner = cp => { const p = Array.from(cp); return resolve(p, TAB.get(S.htrSubset(p).name + '|' + sigC(p))) || null; };
+  // ---- edges (the U/D-layer edges) ----
+  const ORB = [0,0,1,1,0,0,1,1];          // M slice (F/B columns) or S slice (L/R)
+  const COL = [0,2,1,3,0,2,1,3];          // F 0, L 1, B 2, R 3: clockwise seen from U
+  const edge = (ep, four) => {
+    let p = Array.from(ep).slice(0, 8);
+    let nb = p.filter((x, k) => ORB[x] !== ORB[k]).length;
+    if(nb > 4){ if(!four) return nb + 'e'; p = postE(postE(p, 'U'), "D'"); nb = 8 - nb; }
+    const bad = k => ORB[p[k]] !== ORB[k];
+    const ty = k => { const d = (COL[p[k]] - COL[k] + 4) % 4; return d === 0 ? 's' : d === 2 ? 'o' : d === 1 ? 'cw' : 'ccw'; };
+    const rings = cyc(p), bits = rings.map(r => r.map(k => bad(k) ? 1 : 0)), sg = canon(bits);
+    const per = [0, 0, 0, 0]; for(let k = 0; k < 8; k++) if(bad(k)) per[COL[k]]++;
+    const pl = nb === 0 ? '0e' : nb === 2 ? '2e' : per.every(x => x === 1) ? '4f'
+             : per.filter(x => x === 2).length === 2 ? '4h' : '4g';
+    const nm = t => pl + ':' + t, all = [0,1,2,3,4,5,6,7];
+    const two = () => rings.filter(r => r.length === 2), lng = () => rings.find(r => r.length === 6);
+    if(pl === '0e'){
+      if(sg === cs('00・00・00・00')){ const t = all.map(ty); return nm(t.every(x => x === t[0]) ? '0' : '4'); }
+      if(sg === cs('0000・0000')) return nm('2');
+      if(sg === cs('00・00・0000')) return nm('3');
+    }
+    if(pl === '2e'){
+      if(sg === cs('00010001')){ const g = all.filter(k => !bad(k)).map(ty); return nm(g.filter(x => x === g[0]).length === 3 ? '2α' : '3β'); }
+      if(sg === cs('00・00・0101')){ const t2 = two(); return nm(ty(t2[0][0]) === ty(t2[1][0]) ? '2β' : '4'); }
+      if(sg === cs('00・000101')){ const t0 = ty(two()[0][0]); return nm(lng().filter(k => !bad(k) && ty(k) === t0).length === 3 ? '3α' : '3γ'); }
+    }
+    if(pl === '4f'){
+      if(sg === cs('01010101')){ const g = all.filter(k => !bad(k)).map(ty); return nm(g.every(x => x === g[0]) ? '1' : '3γ'); }
+      if(sg === cs('0101・0101')) return nm('2');
+      if(sg === cs('00101101')) return nm('3α');
+      if(sg === cs('0011・0011')) return nm('3β');
+    }
+    if(pl === '4g'){
+      if(sg === cs('00・011011')){ const t0 = ty(two()[0][0]); return nm(lng().filter(k => !bad(k)).every(k => ty(k) === t0) ? '2' : '3β'); }
+      if(sg === cs('001001・11')){ const t0 = ty(two()[0][0]); return nm(lng().filter(k => bad(k)).every(k => ty(k) === t0) ? '2' : '3β'); }
+      if(sg === cs('00101101')) return nm('3α');
+      if(sg === cs('00・0011・11')) return nm('3γ');
+    }
+    if(pl === '4h'){
+      if(sg === cs('00・0011・11')) return nm('3γ');
+      if(sg === cs('0011・0011')) return nm('3β');
+      if(sg === cs('00・00・11・11')) return nm('4');
+    }
+    return pl;
+  };
+  // "4a1:3α,4h:3β" for a DR state on axis a (null when it is not a DR there)
+  const of = (node, a) => {
+    if(!C.isDR(node, a)) return null;
+    const d = S.toDomino(node, a), c = corner(d.cp);
+    if(!c) return null;
+    // 6 or 8 bad corners are read as 2 or 0 after a U D', so the edges are read after it too
+    let ep = Array.from(d.ep).slice(0, 8);
+    if(H.tetradN(d.cp) > 4) ep = postE(postE(ep, 'U'), "D'");
+    return c + ',' + edge(ep, /^4/.test(c));
+  };
+  return { corner, edge, of };
+})();
+// the FR subset of a found DR row (kept on the row)
+function frOf(x, scramble){
+  if(x.__fr !== undefined) return x.__fr;
+  try{ const X0 = C.applySeq(C.initState(), C.parseScramble(scramble));
+       return (x.__fr = FRS.of(frameNode(X0, x.nm, x.im), x.axis)); }catch(e){ return (x.__fr = null); }
+}
+
 // ===== DR-breaking finishes =====
 // A finish from a DR (UD frame) that leaves the DR on the way.  Three kinds:
 //  h1 (HTR-1s):   a kernel s1 W s2 - two opposite-face quarter turns on a side axis, half
@@ -6152,11 +6306,13 @@ const BRK = (() => {
     const se0 = new Int8Array(4); for(let i = 0; i < 4; i++) se0[i] = D.ep[8 + i] - 8;
     let best = null, B = cap, nodes = 0, done = true;
     const path = [];
-    const t0 = Date.now();
+    // the budget is a node count (budget x 8: about 7 nodes a millisecond were measured, so
+    // about the old milliseconds' worth), so a slower device gives the same answer
+    const maxNodes = budget * 8;
     // DR moves to an HTR (counted at the move that enters it: half turns after that stay
     // in the HTR and belong to the finish), then a DR finish on axis RL or FB
     const run = (a, u, s, m, dep, lf, inH) => {
-      if(++nodes % 4096 === 0 && Date.now() - t0 > budget) throw 'time';
+      if(++nodes > maxNodes) throw 'time';
       const h = dist[a * 70 + m];
       // a finish on the second axis only helps if it is shorter than the DR-move finish
       // from the same HTR, and no such finish has fewer than 5 moves
@@ -6264,7 +6420,8 @@ function brkFinish(X0, nm2, im2, dom, ax, cap, on, budget = 1500, qcap = Infinit
   const F = [].concat(...rows.map(z => z[0]));
   // the axis switch row is named by the DR it makes, as the DR lines are
   const k = rows.findIndex(z => z[1] === 'axis switch');
-  if(k >= 0){
+  // (an empty switch row - the HTR already reached - has no move to name the axis by)
+  if(k >= 0 && rows[k][0].length){
     const pre = [].concat(...rows.slice(0, k + 1).map(z => z[0]));
     const xm = rows[k][0];
     const b = C.FACE_AXIS[xm[xm.length - 1][0]];
@@ -6476,9 +6633,11 @@ function verbalise(list, lim, scramble){
     const fLen = v => v.hf.nm.length + v.hf.im.length + v.hf.fin.length;
     vs.sort((u, v) => u.tot - v.tot || (u.wx || 0) - (v.wx || 0) || u.qt - v.qt || u.hf.htr - v.hf.htr || fLen(u) - fLen(v) || u.flips - v.flips);
     if(!vs.length) continue;
+    const n0 = out.length;
     const tot = emitOne(e.x, e.d0, vs[0]);
     if(tot != null && tot < (bestOf[e.g] ?? Infinity)) bestOf[e.g] = tot;
     e.done = tot;
+    if(out.length > n0) e.idx = n0;
   }
   // pass 3, DR-breaking: with each route's best known, every twin that a breaking finish
   // could bring to the best + 1 (and below the row's own finish) is searched once, with
@@ -6494,10 +6653,12 @@ function verbalise(list, lim, scramble){
       const lo = t.fl !== undefined && t.fl >= 0 ? D(t) + t.fl : t.lb;
       if(lo - BRK_SL > B + 1) continue;
       const lim2 = Math.min(e.done != null ? e.done - 1 : Infinity, B + 1);
-      const cap = Math.min(t.fl !== undefined && t.fl >= 0 ? t.fl - 1 : 20, lim2 - D(t), 20);
+      // +2 on the finish's own length: it may cancel into the DR's last moves, so the
+      // total (checked below) is what has to fit
+      const cap = Math.min(t.fl !== undefined && t.fl >= 0 ? t.fl + 1 : 22, lim2 - D(t) + 2, 22);
       if(cap < 5) continue;
       const b = brkFinish(X0, t.nm2, t.im2, t.dom, e.x.axis, cap, BON, 1500, t.qc);
-      if(!b) continue;
+      if(!b || b.lin.length > lim2) continue;
       const v = { en: t.en, ei: t.ei, tot: b.lin.length, qt: b.qt, flips: t.flips, lin: {},
                   wx: D(t) + b.F.length - b.lin.length,
                   hf: b.alt ? b.alt : { nm: b.F, im: [], fin: [], htr: 0, brk: b } };
@@ -6518,7 +6679,10 @@ function verbalise(list, lim, scramble){
       if(alt) bv = alt;
     }
     if(bv && (e.done == null || bv.tot < e.done)){
+      const n0 = out.length;
       const tot = emitOne(e.x, e.d0, bv);
+      // the row's longer finish from pass 2 gives way to this one
+      if(out.length > n0 && e.idx != null) out[e.idx] = null;
       if(tot != null && tot < (bestOf[e.g] ?? Infinity)) bestOf[e.g] = tot;
     }
   }
@@ -6589,8 +6753,9 @@ function verbalise(list, lim, scramble){
                               brkRows: brkRowsOf(hf.brk.rows, d.lines[d.lines.length - 1][2], lin.length) } : {}) });
     return lin.length;
   }
-  out.sort((a, b) => a.total - b.total);
-  return out;
+  const kept = out.filter(Boolean);
+  kept.sort((a, b) => a.total - b.total);
+  return kept;
 }
 // Cancel adjacent moves, looking past the opposite face: B and B2 merge even with an F2
 // between them, since opposite faces commute.  Repeat until nothing more collapses.
@@ -6845,7 +7010,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={frOf,FRS,randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -7418,6 +7583,7 @@ const CSS = `
   .tr.th{font-size:.74rem;color:var(--dim);background:var(--panel)}
   .tr code{font-family:var(--mono);font-size:.82rem;overflow-wrap:anywhere}
   .tr .ty{font-size:.78rem;color:var(--mut);white-space:nowrap}
+  .tr .ty .frs{display:block;font-family:var(--mono);font-size:.72rem;opacity:.85}
   .tr .n{font-family:var(--mono);font-size:.82rem;text-align:right}
   .tr .sd{font-size:.76rem;color:var(--mut)}
   .tr .sub{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) auto;
@@ -7555,6 +7721,8 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; it is shared by DR, pseudo DR and DR-0cXe.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
+  limPlus: ["Raises the top of every step's move limit by one (not Finish). Searches with the higher limits can take much longer. When it is turned off, the limits above the old tops come back down."],
+  efDeep: ["Also searches EO-free solutions whose DR is longer than the DR limit (for example a 12-move 4a1,4e). The search takes about twice as long."],
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R\n0c4e: R U2 D2 L\n0c8e: R U2 D2 F2 B2 R"],
@@ -7600,6 +7768,8 @@ const HELP = {
 const HELP_JA = {
   eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数で、DR・pseudo DR・DR-0cXe で共通です。',
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
+  limPlus: "Finish 以外のすべての step で、手数の上限を1つ上げます。上限を上げた探索はかなり遅くなることがあります。OFF に戻すと、元の上限を超えた値は上限まで下がります。",
+  efDeep: "DR の上限を超える DR（例: 12手の 4a1,4e）の EO-free の解も探します。探索に約2倍の時間がかかります。",
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
@@ -7833,7 +8003,7 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 4;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    famSub:true, famParen:true, famCF:true, eoAx:false, eoAxP:true, eoAxA:false,
                    seoName:'Slice EO', seoOther:'', misName:'misoriented Slice EO', misOther:'',
                    drLabel:'bare', rzpOwn:true, rzpComma:false,
@@ -8326,7 +8496,8 @@ export default function DRFinderPlus(){
     document.documentElement.style.background = bg; document.body.style.background = bg;
   }catch(e){} }, [pref.theme]);
   const [lenfOf,setLenfOf]=useState({});
-  const [subfOf,setSubfOf]=useState({});        // All results: one HTR subset only, per family        // All results: one move count only, per family
+  const [subfOf,setSubfOf]=useState({});        // All results: one HTR subset only, per family
+  const [edgefOf,setEdgefOf]=useState({});      // ... and, within it, one bad-edge count        // All results: one move count only, per family
   const [show,setShow]=useState({});
 
   const subLimE = subOn ? subLim : null;
@@ -8461,7 +8632,8 @@ export default function DRFinderPlus(){
   // the deeper pass (subset limits past the depth) starts from.  A later setting that
   // needs more than this asks for a new search.
   const drNiss = nissEO || rzpBefore || rzpDuring;
-  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: -1 };
+  // (the EO-free EOM is a start too, so EO-free solutions past the depth are found)
+  const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree && pref.efDeep ? efEom : -1 };
   const drCover = { d: drDepth, sub: subLimE, niss: drNiss, lims: drLims };
   const drStale = (() => {
     const c = raw && raw.cover; if(!c) return false;
@@ -8555,7 +8727,10 @@ export default function DRFinderPlus(){
     const estOf = j => jobT[jk(j)] != null ? jobT[jk(j)] : j.w * 2;
     etaRef.current = { jobs, i: 0, f: 0, t: Date.now(), estOf };
     for(const [ji, j] of jobs.entries()){
-      if(stopRef.current){ setBusy(''); setPct(0); return; }
+      if(stopRef.current){
+        // stopped between the DR axes: what was found so far is still shown
+        if(parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
+        setBusy(''); setPct(0); return; }
       const tj = Date.now();
       etaRef.current = { ...etaRef.current, i: ji, f: 0, t: tj };
       const inJob = f => { etaRef.current.f = f; setPct(Math.min(100, (doneW + j.w * f) * 100 / W)); };
@@ -8566,12 +8741,15 @@ export default function DRFinderPlus(){
           await new Promise(r => setTimeout(r, 20));
           parts.push(...await callEngine('DR', { scr: scr0, opt:{ goals:['DR'], max:{DR:drDepth},
                                   niss:useNiss, axes:[j.ax], subLim:subLimE,
-                                  lims:drLims } }, null, inJob));
+                                  lims:drLims, trg: eoFree ? efTrg : null } }, null, inJob));
           parts.sort((x, y) => x.len - y.len);
           if(oldRaw) carry(oldRaw.list, parts, ['__tw', '__twK']);
           // the raw DR list is kept; the breakdown is recomputed from it whenever a stage
-          // setting changes, so tweaking limits never costs another search
-          setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
+          // setting changes, so tweaking limits never costs another search.  It is handed
+          // over once, after the last axis: each hand-over reads the whole list again on the
+          // page, which held the page for seconds on scrambles with very many DRs
+          if(!(jobs[ji + 1] && jobs[ji + 1].k === 'DR')){
+            setRaw({ list: parts.slice(), scramble: scr0, cover: drCover }); parts.__set = true; }
         } else if(j.k === 'fam'){
           setBusy('searching ' + LABEL[j.g]);
           await new Promise(r => setTimeout(r, 20));
@@ -8672,15 +8850,19 @@ export default function DRFinderPlus(){
     if(plain && !anyLen && lenf !== 'all') all = all.filter(x=>x.len===lenf);
     const subf = subfOf[goals.join()] ?? 'all';
     if(plain && !anyLen && subf !== 'all') all = all.filter(x=>x.subset===subf);
+    const edgef = subf === 'all' ? 'all' : edgefOf[goals.join()] ?? 'all';
+    if(plain && !anyLen && edgef !== 'all') all = all.filter(x=>x.htrE===edgef);
     // HTR subset order: the subset tables' order (by lower-bound qt), then fewer bad edges
     const subKey = x => { const i = SUB_ORD.indexOf(x.subset); return (i < 0 ? 99 : i) * 20 + (x.htrE || 0); };
     const key = { len:x=>x.len, axis:x=>x.coFace!=null?x.coFace:x.axis,
                   side:x=>({n:0,i:1,niss:2})[x.side], sub:subKey }[sort];
     return all.sort((a,b)=>key(a)-key(b) || a.len-b.len);
   };
-  const Controls = ({ lens, fam, subs = [] }) => {
+  const Controls = ({ lens, fam, subs = [], edgesOf = {} }) => {
     const lenf = lenfOf[fam] ?? 'all', setLenf = v => setLenfOf(o => ({ ...o, [fam]: v }));
-    const subf = subfOf[fam] ?? 'all', setSubf = v => setSubfOf(o => ({ ...o, [fam]: v }));
+    const subf = subfOf[fam] ?? 'all', setSubf = v => { setSubfOf(o => ({ ...o, [fam]: v })); setEdgefOf(o => ({ ...o, [fam]: 'all' })); };
+    const edgef = edgefOf[fam] ?? 'all', setEdgef = v => setEdgefOf(o => ({ ...o, [fam]: v }));
+    const eOpts = subf === 'all' ? [] : [...(edgesOf[subf] || [])].sort((a, b) => a - b);
     const subOpts = [...new Set(subs.concat(subf === 'all' ? [] : [subf]))]
       .sort((a, b) => (SUB_ORD.indexOf(a) + 99) % 99 - (SUB_ORD.indexOf(b) + 99) % 99);
     return (
@@ -8692,6 +8874,8 @@ export default function DRFinderPlus(){
                       options={[['len','moves'],['axis','axis'],['side','side'],['sub','HTR subset']]}/></span>
       {subOpts.length > 0 && <span>HTR subset <Seg small inline value={subf} onChange={setSubf}
                       options={[['all','all'], ...subOpts.map(n => [n, n])]}/></span>}
+      {eOpts.length > 1 && <span>bad edges <Seg small inline value={edgef} onChange={setEdgef}
+                      options={[['all','all'], ...eOpts.map(n => [n, n + 'e'])]}/></span>}
       {/fe|pseudo/.test(fam)
         ? <><span>color <Seg small inline value={colf} onChange={setColf}
                             options={[['all','all'],['UD','UD'],['RL','RL'],['FB','FB']]}/></span>
@@ -8867,13 +9051,14 @@ export default function DRFinderPlus(){
     const every = listOf(goals, true, true);
     const lens = [...new Set(every.map(x=>x.len))];
     const subs = [...new Set(every.map(x=>x.subset).filter(Boolean))];
+    const edgesOf = {}; for(const x of every) if(x.subset && x.htrE != null) (edgesOf[x.subset] = edgesOf[x.subset] || new Set()).add(x.htrE);
     const n = show[name] || 40;
     // has this family been searched for the scramble now in the box?
     const searched = resScr === scr && goals.some(g =>
       g === 'DR' ? !!raw : !!(res && res[g]));
     return (
       <div>
-        <Controls lens={lens} subs={subs} fam={goals.join()}/>
+        <Controls lens={lens} subs={subs} edgesOf={edgesOf} fam={goals.join()}/>
         <div className="ctrl"><span>from <Help k="from" name="from" vars={fromVars}/> <Seg small inline value={fromNow}
           onChange={v => setFromOf(o => ({ ...o, [ltab]: v }))} options={FROM_OPTS[ltab]}/></span></div>
         <div className="ctrl"><span>from RZP <Help k="fromRzp" name="from RZP" vars={fromVars}/> <Seg small inline value={rzpNow ? 'on' : 'off'}
@@ -8909,7 +9094,8 @@ export default function DRFinderPlus(){
                     <div className={'tr pick' + (sel ? ' sel' : '')} role="button" tabIndex={0} aria-expanded={sel}
                          onClick={()=>pickRow(x)} onKeyDown={e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); pickRow(x); } }}>
                       <code>{A.fmt(x)}</code>
-                      <span className="ty">{typeOf(x)}</span>
+                      <span className="ty">{typeOf(x)}{x.goal === 'DR' && A.frOf
+                        && (() => { const fr = A.frOf(x, resScr); return fr ? <span className="frs">{fr}</span> : null; })()}</span>
                       <span className="n">{x.len}</span>
                       <span className="sd">{SIDE_LABEL[x.side]}</span>
                     </div>
@@ -9553,7 +9739,8 @@ export default function DRFinderPlus(){
 
             </>)}
             {prefPage === 'Search' && (<>
-            <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })}>One more move on every step limit</Check>
+            <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })} help="limPlus">One more move on every step limit</Check>
+            <Check on={!!pref.efDeep} onChange={v=>setPref({ efDeep: v })} help="efDeep">EO-free past the DR limit</Check>
             <div className="prow"><span>{nmT('DR-Xs rows finished per family')}</span>
               <Seg small inline value={pref.feMax} onChange={v=>setPref({ feMax: v })}
                    options={[[40,'40'],[120,'120'],[300,'300']]}/></div>
