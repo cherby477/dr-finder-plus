@@ -8270,6 +8270,7 @@ export default function DRFinderPlus(){
   // 4a4/4b4 swap under NISS, so they share a row (a value set there goes to both)
   const SUB_ROWS = [['0c0'],['4a1'],['4a2'],['4b2'],['0c3'],['4a3','4b3'],['2c3'],
                     ['0c4'],['4a4','4b4'],['2c4'],['4b5'],['2c5']].filter(ks => ks.every(k => SUBS.includes(k)));
+  const SUB_ORD = ['0c0','4a1','4a2','4b2','0c3','4a3','4b3','2c3','0c4','4a4','4b4','2c4','4b5','2c5'];
   const [dview,setDview]=useState(null);             // DR details: null, 'sub' or 'qt'
   const subCount = !subOn ? 'off' : SUBS.length ? (() => { const vs = SUBS.map(n=>A.subCeil(subLim,n));
                                                   return Math.min(...vs)+'–'+Math.max(...vs); })() : '—';
@@ -8324,7 +8325,8 @@ export default function DRFinderPlus(){
     const bg = pref.theme === 'light' ? '#f4f5f7' : '#15171c';
     document.documentElement.style.background = bg; document.body.style.background = bg;
   }catch(e){} }, [pref.theme]);
-  const [lenfOf,setLenfOf]=useState({});        // All results: one move count only, per family
+  const [lenfOf,setLenfOf]=useState({});
+  const [subfOf,setSubfOf]=useState({});        // All results: one HTR subset only, per family        // All results: one move count only, per family
   const [show,setShow]=useState({});
 
   const subLimE = subOn ? subLim : null;
@@ -8668,19 +8670,28 @@ export default function DRFinderPlus(){
     if(cfF && colf !== 'all')  all = all.filter(x=>{ const cf = cfOf(x); return cf && AX[cf[0]] === colf; });
     if(cfF && facef !== 'all') all = all.filter(x=>{ const cf = cfOf(x); return cf && AX[cf[1]] === facef; });
     if(plain && !anyLen && lenf !== 'all') all = all.filter(x=>x.len===lenf);
+    const subf = subfOf[goals.join()] ?? 'all';
+    if(plain && !anyLen && subf !== 'all') all = all.filter(x=>x.subset===subf);
+    // HTR subset order: the subset tables' order (by lower-bound qt), then fewer bad edges
+    const subKey = x => { const i = SUB_ORD.indexOf(x.subset); return (i < 0 ? 99 : i) * 20 + (x.htrE || 0); };
     const key = { len:x=>x.len, axis:x=>x.coFace!=null?x.coFace:x.axis,
-                  side:x=>({n:0,i:1,niss:2})[x.side] }[sort];
+                  side:x=>({n:0,i:1,niss:2})[x.side], sub:subKey }[sort];
     return all.sort((a,b)=>key(a)-key(b) || a.len-b.len);
   };
-  const Controls = ({ lens, fam }) => {
+  const Controls = ({ lens, fam, subs = [] }) => {
     const lenf = lenfOf[fam] ?? 'all', setLenf = v => setLenfOf(o => ({ ...o, [fam]: v }));
+    const subf = subfOf[fam] ?? 'all', setSubf = v => setSubfOf(o => ({ ...o, [fam]: v }));
+    const subOpts = [...new Set(subs.concat(subf === 'all' ? [] : [subf]))]
+      .sort((a, b) => (SUB_ORD.indexOf(a) + 99) % 99 - (SUB_ORD.indexOf(b) + 99) % 99);
     return (
     <div className="ctrl">
       <span>moves <Seg small inline value={lenf} onChange={setLenf}
                        options={[['all','all'], ...[...new Set(lens.concat(lenf === 'all' ? [] : [lenf]))]
                                    .sort((a,b)=>a-b).map(n=>[n, String(n)])]}/></span>
       <span>sort <Seg small inline value={sort} onChange={setSort}
-                      options={[['len','moves'],['axis','axis'],['side','side']]}/></span>
+                      options={[['len','moves'],['axis','axis'],['side','side'],['sub','HTR subset']]}/></span>
+      {subOpts.length > 0 && <span>HTR subset <Seg small inline value={subf} onChange={setSubf}
+                      options={[['all','all'], ...subOpts.map(n => [n, n])]}/></span>}
       {/fe|pseudo/.test(fam)
         ? <><span>color <Seg small inline value={colf} onChange={setColf}
                             options={[['all','all'],['UD','UD'],['RL','RL'],['FB','FB']]}/></span>
@@ -8853,14 +8864,16 @@ export default function DRFinderPlus(){
   // mounted afresh each time, and the search box would lose its focus after every letter
   const List = ({goals,name}) => {
     const rows = listOf(goals, true).filter(x => matchMoves(A.fmt(x), mq) && fromOK(x));
-    const lens = [...new Set(listOf(goals, true, true).map(x=>x.len))];
+    const every = listOf(goals, true, true);
+    const lens = [...new Set(every.map(x=>x.len))];
+    const subs = [...new Set(every.map(x=>x.subset).filter(Boolean))];
     const n = show[name] || 40;
     // has this family been searched for the scramble now in the box?
     const searched = resScr === scr && goals.some(g =>
       g === 'DR' ? !!raw : !!(res && res[g]));
     return (
       <div>
-        <Controls lens={lens} fam={goals.join()}/>
+        <Controls lens={lens} subs={subs} fam={goals.join()}/>
         <div className="ctrl"><span>from <Help k="from" name="from" vars={fromVars}/> <Seg small inline value={fromNow}
           onChange={v => setFromOf(o => ({ ...o, [ltab]: v }))} options={FROM_OPTS[ltab]}/></span></div>
         <div className="ctrl"><span>from RZP <Help k="fromRzp" name="from RZP" vars={fromVars}/> <Seg small inline value={rzpNow ? 'on' : 'off'}
