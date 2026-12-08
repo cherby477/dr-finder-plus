@@ -3387,7 +3387,8 @@ const nissClosed = want => [...new Set(want.flatMap(n => NISS_SWAP[n] ? [n, NISS
 // full search over the three axes, both sides, and a single NISS switch
 function search(scrStr, opt){
   const o = Object.assign({ max: 12, goal: 'DR', axes: [0,1,2], niss: true }, opt || {});
-  const X = C.applySeq(C.initState(), C.parseScramble(scrStr));
+  // the scramble as text, or a cube state (the random-state scramble passes a state)
+  const X = typeof scrStr === 'string' ? C.applySeq(C.initState(), C.parseScramble(scrStr)) : scrStr;
   const Xi = S.invert(X);
   const out = [], seen = new Set();
   const emit = (nm, im, a, cd, src, node) => {
@@ -6502,6 +6503,80 @@ function reduce(a){
   return o;
 }
 
+// ---- random-state scramble in the WCA FMC form: R' U' F <random state> R' U' F ----------
+// A state is drawn uniformly (any corner and edge permutation of the same parity, any
+// orientations with the right sums) and solved in two phases: a DR from the search, then the
+// optimal finish in DR moves.  The middle part is the inverse of that solution, worked out
+// for the state between the two R' U' F, so the whole scramble reaches the drawn state.  Its
+// first move is not on the F/B axis (it would cancel or commute with the F before it) and its
+// last move not on the R/L axis (the R' after it).
+let EO_REL = null;        // EO_REL[a][piece*12+slot]: the axis-a flag minus the UD-axis flag
+function eoRel(){
+  if(EO_REL) return EO_REL;
+  const T = [null, new Int8Array(144).fill(-1), new Int8Array(144).fill(-1)];
+  let st = C.initState();
+  for(let k = 0; k < 4000; k++){
+    st = C.applyMove(st, C.MOVES[(Math.random() * C.MOVES.length) | 0]);
+    for(let p = 0; p < 12; p++) for(const a of [1, 2]) T[a][st.ep[p] * 12 + p] = st.eo[a][p] ^ st.eo[0][p];
+  }
+  return EO_REL = T;
+}
+function randomState(rnd){
+  const perm = n => { const a = [...Array(n).keys()];
+    for(let i = n - 1; i > 0; i--){ const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const par = a => { let c = 0; for(let i = 0; i < a.length; i++) for(let j = i + 1; j < a.length; j++) if(a[i] > a[j]) c ^= 1; return c; };
+  const cp = perm(8), ep = perm(12);
+  if(par(cp) !== par(ep)) [ep[0], ep[1]] = [ep[1], ep[0]];
+  const co = new Uint8Array(8); let cs = 0;
+  for(let i = 0; i < 7; i++){ co[i] = Math.floor(rnd() * 3); cs += co[i]; } co[7] = (3 - cs % 3) % 3;
+  const T = eoRel(), eo = [new Uint8Array(12), new Uint8Array(12), new Uint8Array(12)]; let es = 0;
+  for(let i = 0; i < 11; i++){ eo[0][i] = rnd() < 0.5 ? 1 : 0; es ^= eo[0][i]; } eo[0][11] = es;
+  for(let p = 0; p < 12; p++) for(const a of [1, 2]) eo[a][p] = eo[0][p] ^ T[a][ep[p] * 12 + p];
+  return { ep: Int8Array.from(ep), eo, cp: Int8Array.from(cp), co };
+}
+const FMC_PAD = ["R'", "U'", 'F'];
+function cancelSeq(a){                     // merge neighbouring turns of one face
+  const o = [];
+  const amt = m => m.length === 1 ? 1 : m[1] === '2' ? 2 : 3;
+  for(const m of a){ const t = o[o.length - 1];
+    if(t && t[0] === m[0]){ const n = (amt(t) + amt(m)) % 4; o.pop(); if(n) o.push(m[0] + ['', '', '2', "'"][n]); }
+    else o.push(m); }
+  return o;
+}
+function randomScramble(opt){
+  // stop at a middle part of `want` moves or fewer, or once one is found and `ms` has passed
+  // random numbers from the browser's cryptographic source where there is one
+  const cr = typeof crypto !== 'undefined' && crypto.getRandomValues
+    ? () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296 : Math.random;
+  const o = Object.assign({ rnd: cr, ms: 600, want: 21 }, opt || {});
+  const X = randomState(o.rnd);
+  const Pi = C.applySeq(C.initState(), C.invertSeq(FMC_PAD));
+  const M = S.compose(S.compose(Pi, X), Pi);          // the state the middle part makes
+  const t0 = Date.now(); let best = null;
+  const ok = mid => mid.length && C.FACE_AXIS[mid[0][0]] !== C.FACE_AXIS.F
+                    && C.FACE_AXIS[mid[mid.length - 1][0]] !== C.FACE_AXIS.R;
+  const done = () => best && (best.length <= o.want || Date.now() - t0 > o.ms);
+  // a 12-move DR search takes seconds, so it runs only when nothing was found by 11
+  for(let d = 1; d <= 12 && !done() && !(best && d >= 12); d++){
+    const L = search(M, { max: d, goal: 'DR', niss: false }).filter(x => x.len === d && !x.im.length);
+    for(const x of L){
+      if(done()) break;
+      const cap = best ? best.length - 1 - d : 30 - d;
+      if(cap < 0) break;
+      const st = C.applySeq(M, x.nm);
+      const r = S.solveFinish(S.toDomino(st, x.axis), 8, cap);
+      if(r.len < 0) continue;
+      for(const f of r.sols){
+        const sol = cancelSeq(x.nm.concat(S.fromDomino(f, x.axis)));
+        const mid = C.invertSeq(sol);
+        if(!ok(mid)) continue;
+        if(!best || mid.length < best.length) best = mid;
+      }
+    }
+  }
+  if(!best) return null;
+  return FMC_PAD.concat(best, FMC_PAD).join(' ');
+}
 function run(scramble, opts){
   const o = Object.assign({ goals:['DR'], max:{}, niss:true, axes:[0,1,2],
                             subLim:null, lims:{ eo:4, waEo:-1, efEom:-1 }, trg:null },
@@ -6558,7 +6633,7 @@ function run(scramble, opts){
 
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
-  if(G) G.__DRCORE={armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
+  if(G) G.__DRCORE={randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
     SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
@@ -6591,6 +6666,7 @@ function __drJob(A, op, a, prog){
   if(op === 'warm'){ A.run('', { goals:[a.g], max:{[a.g]:1}, niss:false }); return null; }
   const frac = (b, s) => f => prog(null, b + s * f);
   if(op === 'rowFin') return A.rowFinish(a.x, a.scr, a.g, a);
+  if(op === 'scramble') return A.randomScramble({});
   if(op === 'feFin'){
     // DR-Xs: slice fix and finish for the shortest rows of each family, cached on them;
     // progress counts rows over all the families
@@ -6819,6 +6895,10 @@ const CSS = `
   .go{margin:.35rem;padding:0 1.3rem;border-radius:7px;background:var(--txt);
     color:var(--bg);font-weight:600;white-space:nowrap}
   .go:hover:not(:disabled){opacity:.88}
+  .rnd{margin:.35rem 0;padding:0 .9rem;border-radius:7px;background:transparent;color:var(--txt);
+    box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap;font-weight:500}
+  .rnd:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--txt)}
+  .rnd:disabled{opacity:.5;cursor:default}
   .go:disabled{opacity:.5;cursor:default}
   .go.stop{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line2)}
   .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--dr);
@@ -8107,6 +8187,13 @@ export default function DRFinderPlus(){
     const left = Math.max(1, Math.round(cur + rest));
     return ' \u00b7 about ' + (left < 60 ? left + ' s' : Math.floor(left / 60) + ' min ' + (left % 60) + ' s') + ' left';
   };
+  // a random-state scramble in the WCA FMC form, put in the scramble box
+  const [rndBusy,setRndBusy]=useState(false);
+  const randomScr = () => {
+    setRndBusy(true);
+    callEngine('scramble', {}).then(t => { if(t) setScr(t); })
+      .catch(() => {}).finally(() => setRndBusy(false));
+  };
   const stop = () => { stopRef.current = true; stopEngine(); };
   // only: { dr, xs, ps, zc } - search again just those parts, for the scramble of the
   // results now shown, keeping the rest (the settings changed after the search)
@@ -8739,6 +8826,8 @@ export default function DRFinderPlus(){
           <input type="text" value={scr} onChange={e=>setScr(e.target.value)} spellCheck={false}
                  aria-label="Scramble" placeholder="Scramble"
                  onKeyDown={e => { if(e.key === 'Enter' && !busy) go(); }}/>
+          <button type="button" className="rnd" disabled={!!busy || rndBusy} onClick={randomScr}
+                  title="Random-state scramble (WCA FMC form)">{rndBusy ? '\u2026' : 'Random'}</button>
           <button type="button" className={'go' + (busy ? ' stop' : '')} onClick={busy ? stop : () => go()}>
             {busy ? 'Stop' : 'Search'}</button>
           {busy && <div className="prog" style={{width:pct+'%'}}/>}
