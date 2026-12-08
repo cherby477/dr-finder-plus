@@ -5901,6 +5901,12 @@ function drRowFinish(x, scramble, qt, brk = null){
   if(bb){
     const e = bb.e, sub = htrOf(e.node, a);
     const seg = [e.N.join(' '), e.I.length ? '(' + e.I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
+    if(bb.alt){
+      const fw = finWrite(bb.alt, !e.N.length && e.I.length > 0);
+      return { total: bb.lin.length, lin: bb.lin, qt: bb.qt,
+               lines: [[seg, 'DR (' + AX[a] + (sub ? ', ' + sub.name + ',' + sub.edges + 'e' : '') + ')', e.D]],
+               finText: fw.finText, htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen };
+    }
     return { total: bb.lin.length, lin: bb.lin, qt: bb.qt, brk: bb.type,
              lines: [[seg, 'DR (' + AX[a] + (sub ? ', ' + sub.name + ',' + sub.edges + 'e' : '') + ')', e.D]],
              finText: bb.F.join(' '), brkRows: brkRowsOf(bb.rows, e.D, bb.lin.length) };
@@ -6270,14 +6276,31 @@ function brkFinish(X0, nm2, im2, dom, ax, cap, on, budget = 1500, qcap = Infinit
   const st = C.applySeq(X0, lin);
   for(let q = 0; q < 12; q++) if(st.ep[q] !== q || st.eo[0][q]) return null;
   for(let q = 0; q < 8; q++) if(st.cp[q] !== q || st.co[q] !== 0) return null;
-  return { F, rows, lin, type: r.type, qt };
+  // The same moves are often an ordinary HTR + finish when read on one side: DR moves up
+  // to an HTR, then the rest (F B' L2 F' B ... on the normal side is (F2 D2 L2 U') HTR,
+  // (L2 U2 L2 B' F L2 B F') finish on the inverse).  Then it is written that way and is
+  // not a DR-breaking solution; the side with the shorter HTR is used.
+  // (read on whole cubes in the real axis; the HTR test takes the DR-frame form)
+  const node0 = frameNode(X0, nm2, im2);
+  const drMove = m => C.FACE_AXIS[m[0]] === ax || C.MOVE_AMT[m] === 2;
+  const htrAt = (s0, seq) => { let t = s0; if(BRK.isHTR(S.toDomino(t, ax))) return 0;
+    for(let k = 0; k < seq.length; k++){ if(!drMove(seq[k])) return -1;
+      t = C.applyMove(t, seq[k]); if(BRK.isHTR(S.toDomino(t, ax))) return k + 1; }
+    return -1; };
+  const G = C.invertSeq(F);
+  const kN = htrAt(node0, F), kI = htrAt(S.invert(node0), G);
+  let alt = null;
+  if(kN >= 0 && (kI < 0 || kN <= kI))
+    alt = { nm: F.slice(0, kN), im: [], fin: F.slice(kN), htr: kN };
+  else if(kI >= 0)
+    alt = { nm: [], im: G.slice(0, kI), fin: C.invertSeq(G.slice(kI)), htr: kI };
+  return { F, rows, lin, type: r.type, qt, alt };
 }
 // the rows of a DR-breaking finish with running counts from n0; the last one carries the total
+// (written as one finish line: the steps inside a breaking finish are not named)
 function brkRowsOf(rows, n0, total){
-  let n = n0;
-  const out = rows.map(([mv, lab]) => { n += mv.length; return [mv.join(' ') || '.', lab, n]; });
-  if(out.length) out[out.length - 1][2] = total;
-  return out;
+  const mv = rows.flatMap(([m]) => m);
+  return [[mv.join(' ') || '.', 'finish', total]];
 }
 // "U (R F')" lines -> "normal|inverse" moves before the last line (a reading's first steps)
 function prefixKey(lines){ const n = [], i = [];
@@ -6476,8 +6499,23 @@ function verbalise(list, lim, scramble){
       const b = brkFinish(X0, t.nm2, t.im2, t.dom, e.x.axis, cap, BON, 1500, t.qc);
       if(!b) continue;
       const v = { en: t.en, ei: t.ei, tot: b.lin.length, qt: b.qt, flips: t.flips, lin: {},
-                  wx: D(t) + b.F.length - b.lin.length, hf: { nm: b.F, im: [], fin: [], htr: 0, brk: b } };
+                  wx: D(t) + b.F.length - b.lin.length,
+                  hf: b.alt ? b.alt : { nm: b.F, im: [], fin: [], htr: 0, brk: b } };
       if(!bv || v.tot < bv.tot || (v.tot === bv.tot && v.wx < bv.wx)) bv = v;
+    }
+    // a row that pass 2 left unfinished may still have a DR-move finish as short as the
+    // breaking one: that one is written instead (a breaking finish only where it is shorter)
+    if(bv && e.done == null){
+      let alt = null;
+      for(const t of e.tw){
+        const cap = Math.min(20, bv.tot + 2 - D(t));   // +2: a cancellation at the joint
+        if(cap < 0) continue;
+        if(t.fl === undefined || (t.fl < 0 && t.flCap < cap)){ t.fl = S.finishLen(t.dom, cap, t.qc); t.flCap = cap; }
+        if(t.fl < 0 || D(t) + t.fl > bv.tot + 2) continue;
+        const v = exact(e.x, t);
+        if(v && v.tot <= bv.tot && (!alt || v.tot < alt.tot || (v.tot === alt.tot && v.qt < alt.qt))) alt = v;
+      }
+      if(alt) bv = alt;
     }
     if(bv && (e.done == null || bv.tot < e.done)){
       const tot = emitOne(e.x, e.d0, bv);
