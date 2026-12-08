@@ -8380,16 +8380,17 @@ export default function DRFinderPlus(){
     const xsKeep = part && res && res.__xsQt === JSON.stringify([qtXs, xsFx]);
     const zcKeep = part && res && res.__zcK === JSON.stringify([zcSet, zcFx, qtZc]);
     const oldRaw = part ? raw : null;
-    const XS = ['fe1s','fe2s','fe3s'].filter(g => on[g] && (!part || out[g]));
-    const ZC = ['0c2e','0c4e','0c8e'].filter(g => on[g] && (!part || out[g]));
+    // like DR: a family is searched only when one of its ways in (its EO-like steps) is on
+    const XS = ['fe1s','fe2s','fe3s'].filter(g => on[g] && (xsOnR || xsCoOn) && (!part || out[g] || only.xs));
+    const ZC = ['0c2e','0c4e','0c8e'].filter(g => on[g] && zcOnR && (!part || out[g] || only.zc));
     const doDR = (edh || wrongAxis || eoFree) && (!part || only.dr);
     // the jobs in order, each with a rough weight (its share of the time) for the bar
     const jobs = [];
     if(doDR) for(const ax of [0, 1, 2]) jobs.push({ k:'DR', ax, w:3 });
-    for(const g of XS) if(!part || deeper(g)) jobs.push({ k:'fam', g, w:.5 });
+    for(const g of XS) if(!part || deeper(g) || !out[g]) jobs.push({ k:'fam', g, w:.5 });
     if(XS.length && (!part || only.xs)) jobs.push({ k:'feFin', w:4 });
     if(on.pseudo && (!part || only.ps)) jobs.push({ k:'fam', g:'pseudo', w:3 });
-    for(const g of ZC) if(!part || deeper(g)) jobs.push({ k:'fam', g, w:.5 });
+    for(const g of ZC) if(!part || deeper(g) || !out[g]) jobs.push({ k:'fam', g, w:.5 });
     if(ZC.length && zcOnR && (!part || only.zc)) jobs.push({ k:'zcFin', w:2 });
     if(!jobs.length){ setErr('Nothing is switched on.'); return; }
     const W = jobs.reduce((t, j) => t + j.w, 0);
@@ -8799,8 +8800,12 @@ export default function DRFinderPlus(){
   // results that the settings now ask more of than the search gave: offer to search those
   // parts again (once per change of settings, unless declined)
   const XSG = ['fe1s','fe2s','fe3s'], ZCG = ['0c2e','0c4e','0c8e'];
-  const staleOf = { dr: drStale, xs: xsStale || XSG.some(deeper), ps: psStale || deeper('pseudo'),
-                    zc: zcStale || ZCG.some(deeper) };
+  // a family left out of the last search (its ways in were all off) and switched on since
+  // (the results may hold only the DR rows, in raw, when no other family was searched)
+  const notRun = g => !!resScr && (!!res || !!raw) && on[g] && !(res && res['__d_' + g] != null);
+  const staleOf = { dr: drStale, xs: xsStale || XSG.some(deeper) || ((xsOnR || xsCoOn) && XSG.some(notRun)),
+                    ps: psStale || deeper('pseudo') || notRun('pseudo'),
+                    zc: zcStale || ZCG.some(deeper) || (zcOnR && ZCG.some(notRun)) };
   const staleKey = JSON.stringify(staleOf) + '|' + resScr;
   const [noRe,setNoRe]=useState(null);
   // the per-result note stays only as a reminder after "No" (the dialog asks first)
