@@ -7197,7 +7197,7 @@ const HELP = {
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
   armPct: ['Switch only when the chance of a DR in 6 moves or fewer after the switch is at least this much. The chance is computed for the DR class, the ARM (AR-XcYe) and the pairs, over every corner orientation and E-slice placement. 30% is close to the table.'],
   armSw: ['Keep a switch (the RZP on one side, the trigger and DR on the other) only when the state after the switch passes the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch.'],
-  eoDet: ['F B-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
+  eoDet: ['FB-type EO: an EO that ends with two opposite quarter turns (F B). It has its own move limit.'],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
   rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
   during: ['Allow the moves of this step to be split between the normal and inverse sides.'],
@@ -7241,7 +7241,7 @@ const HELP_JA = {
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
   armPct: 'スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。確率は DR クラス・ARM（AR-XcYe）・pairs の組ごとに、コーナーの向きと E 列のエッジの置き方のすべての状態から求めたものです。30% が記事の表に近い基準です。',
   armSw: 'スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。',
-  eoDet: 'F B 型の EO: 向かい合う面の1/4回転2つ（F B）で終わる EO。手数の上限を別に持ちます。',
+  eoDet: 'FB型の EO: 向かい合う面の1/4回転2つ（F B）で終わる EO。手数の上限を別に持ちます。',
   rzp: 'EO の終わりからトリガーまで。whole solution は RZP の終わりまでの解全体の手数、per step は RZP だけの手数を制限します。',
   rzpBefore: 'EO が終わった側と反対の側から RZP を始めてよいことにします。',
   during: 'この段階の手を normal 側と inverse 側に分けてよいことにします。',
@@ -7905,7 +7905,7 @@ export default function DRFinderPlus(){
   const [openEO,setOpenEO]=useState(false);   // false, or whose EO details: 'dr', 'ps', 'zc'
   // pseudo DR's and DR-0cXe's normal EO have their own settings (EDH's are the DR tab's)
   const [pairEO,setPairEO]=useState(true), [pairEOMax,setPairEOMax]=useState(5);
-  // the EO (max moves, NISS EO, F B EO) is one setting for every DR family: pseudo DR and
+  // the EO (max moves, NISS EO, FB-type EO) is one setting for every DR family: pseudo DR and
   // DR-0cXe use the DR tab's, and changing it on any tab changes it on all of them
   const eoS = { max: eoMax, setMax: v => setEO(v), niss: nissEO, setNiss: setNissEO,
                 pair: pairEO, setPair: setPairEO, pairMax: pairEOMax, setPairMax: setPairEOMax };
@@ -8749,7 +8749,7 @@ export default function DRFinderPlus(){
             <Stage k="eo" name="EO">
               <Slider label="Max moves" value={eoMax} max={5} color="var(--eo)" onChange={setEO}/>
               <Check on={nissEO} onChange={setNissEO}>NISS EO</Check>
-              <Opener label="Details" count={pairEO ? <span className="cnt-s">F B {pairEOMax}</span> : 'default'} onClick={()=>setOpenEO('dr')}/>
+              <Opener label="Details" count={pairEO ? <span className="cnt-s">FB {pairEOMax}</span> : 'default'} onClick={()=>setOpenEO('dr')}/>
             </Stage>
             <Stage k="rzp" name="RZP" off={!useRZP}
                    right={<Switch on={useRZP} onChange={setUseRZP} label="RZP"/>}>
@@ -8861,7 +8861,7 @@ export default function DRFinderPlus(){
             <Stage k="eo" name="EO">
               <Slider label="Max moves" value={zcE.max} max={5} color="var(--eo)" onChange={zcE.setMax}/>
               <Check on={zcE.niss} onChange={zcE.setNiss}>NISS EO</Check>
-              <Opener label="Details" count={zcE.pair ? <span className="cnt-s">F B {zcE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('zc')}/>
+              <Opener label="Details" count={zcE.pair ? <span className="cnt-s">FB {zcE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('zc')}/>
             </Stage>
             <RzpStage r={zcRE} eoTop={zcE.max} onTrg={()=>setOpenTrg('zce')}/>
           </Branch>
@@ -8904,7 +8904,7 @@ export default function DRFinderPlus(){
             <Stage k="eo" name="EO">
               <Slider label="Max moves" value={psE.max} max={5} color="var(--eo)" onChange={psE.setMax}/>
               <Check on={psE.niss} onChange={psE.setNiss}>NISS EO</Check>
-              <Opener label="Details" count={psE.pair ? <span className="cnt-s">F B {psE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ps')}/>
+              <Opener label="Details" count={psE.pair ? <span className="cnt-s">FB {psE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ps')}/>
             </Stage>
             <RzpStage r={psRN} eoTop={psE.max} onTrg={()=>setOpenTrg('psn')}/>
           </Branch>
@@ -9162,7 +9162,7 @@ export default function DRFinderPlus(){
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenEO(false)}>&times;</button>
           </div>
           <div className="modal-body">
-            <Check on={eoD.pair} onChange={eoD.setPair} help="eoDet">F B-type EO</Check>
+            <Check on={eoD.pair} onChange={eoD.setPair} help="eoDet">FB-type EO</Check>
             {eoD.pair && <Slider label="Max moves" value={eoD.pairMax} max={5}
                                color="var(--eo)" onChange={eoD.setPairMax}/>}
           </div>
