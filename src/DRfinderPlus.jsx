@@ -7666,6 +7666,11 @@ const CSS = `
     .res-bar .seg{min-width:0;flex:1}
     .modal-bg{padding:1rem .6rem}
     .modal{max-height:calc(100vh - 2rem)}
+    /* the copy buttons go under the text, so the recon and the solution keep the full width */
+    .sol-top{flex-direction:column;gap:.45rem}
+    .sol-top .cp{align-self:flex-end}
+    .sol-lin{flex-direction:column;align-items:stretch;gap:.45rem}
+    .sol-lin .ghost{align-self:flex-end}
   }
   @media (prefers-reduced-motion:reduce){
     .wrap *{transition:none!important}
