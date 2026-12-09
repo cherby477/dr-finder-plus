@@ -68,6 +68,10 @@ npm run build
 
 Only whitespace is minified: the Worker is made from the source text of some functions, so their names must stay as they are.
 
+## Editing
+
+Anyone can propose changes: fork the repository, edit `src/DRfinderPlus.jsx` and open a pull request. On every push to `main`, GitHub Actions builds `app.js` and publishes the site. See [CONTRIBUTING.md](CONTRIBUTING.md) (English and Japanese).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

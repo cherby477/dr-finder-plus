@@ -1,0 +1,52 @@
+# Builds app.js from src/ on every push to main and publishes the site to GitHub Pages.
+# Pull requests are built too (to check that they build), but not published.
+# Needs Settings > Pages > Build and deployment > Source: "GitHub Actions".
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Put the site together
+        run: |
+          mkdir -p _site
+          cp app.js _site/app.js
+          # a new ?v= each build, so browsers load the new app.js
+          v=$(md5sum app.js | cut -c1-8)
+          sed "s/app\.js?v=[a-z0-9]*/app.js?v=$v/" index.html > _site/index.html
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
