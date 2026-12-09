@@ -70,7 +70,7 @@ Only whitespace is minified: the Worker is made from the source text of some fun
 
 ## Editing
 
-Anyone can propose changes: fork the repository, edit `src/DRfinderPlus.jsx` and open a pull request. On every push to `main`, GitHub Actions builds `app.js` and publishes the site. See [CONTRIBUTING.md](CONTRIBUTING.md) (English and Japanese).
+The owner and an invited collaborator edit `src/DRfinderPlus.jsx`; on every push to `main`, GitHub Actions builds `app.js` and publishes the site. See [CONTRIBUTING.md](CONTRIBUTING.md) (English and Japanese).
 
 ## License
 

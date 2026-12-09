@@ -1,16 +1,14 @@
 # Editing DR finder Plus / 編集のしかた
 
+This is for the owner and the collaborator invited to edit this repository.
+このリポジトリの持ち主と、招待された共同編集者向けの説明です。
+
 ## English
 
 Everything is in `src/DRfinderPlus.jsx`. You only need to change that file: on every push to `main`, GitHub Actions builds `app.js` and publishes the site.
 
-Without write access:
-
-1. Fork this repository (the Fork button at the top right).
-2. Edit `src/DRfinderPlus.jsx` in your fork (on GitHub, the pencil button; or on your computer).
-3. Open a pull request. The workflow builds it to check it; the owner reviews and merges it.
-
-With write access (a collaborator): edit on a branch and open a pull request, or push to `main`.
+1. Edit `src/DRfinderPlus.jsx` (on GitHub with the pencil button, or on your computer).
+2. Commit it to `main`, or to a branch and open a pull request into `main`. A pull request is built to check it but not published; merging it publishes the site.
 
 To try a change on your computer:
 
@@ -30,13 +28,8 @@ Notes:
 
 中身はすべて `src/DRfinderPlus.jsx` にあります。直すのはこのファイルだけで大丈夫です。`main` に変更が入るたびに、GitHub Actions が `app.js` を作ってサイトを公開します。
 
-書き込みの権限がない場合:
-
-1. このリポジトリをフォークします（右上の Fork）。
-2. フォークした側で `src/DRfinderPlus.jsx` を直します（GitHub 上なら鉛筆のボタン、または自分のパソコンで）。
-3. Pull request を送ります。ビルドが通るかは自動で確かめられ、持ち主が確認してマージします。
-
-共同編集者（書き込みの権限がある人）は、ブランチで直して Pull request を送るか、`main` に直接 push します。
+1. `src/DRfinderPlus.jsx` を直します（GitHub 上なら鉛筆のボタン、または自分のパソコンで）。
+2. `main` にコミットします。または、ブランチにコミットして `main` への Pull request を作ります。Pull request はビルドが通るかだけ確かめ、公開はしません。マージすると公開されます。
 
 自分のパソコンで試すときは `npm install` と `npm run build` のあと、`index.html` をブラウザで開きます。
 
