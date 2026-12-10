@@ -7848,7 +7848,7 @@ const CSS = `
   .go{margin:.35rem;padding:0 1.3rem;border-radius:7px;background:var(--txt);
     color:var(--bg);font-weight:600;white-space:nowrap}
   .go:hover:not(:disabled){opacity:.88}
-  .rnd{margin:.35rem 0;padding:0 .9rem;border-radius:7px;background:transparent;color:var(--txt);
+  .rnd{margin:.35rem 0 .35rem .35rem;padding:0 .9rem;border-radius:7px;background:transparent;color:var(--txt);
     box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap;font-weight:500}
   .rnd:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--txt)}
   .rnd:disabled{opacity:.5;cursor:default}
@@ -8220,9 +8220,12 @@ const CSS = `
   @media (max-width:560px){
     .wrap{padding:.9rem 1rem 2rem;font-size:13px}
     .top{flex-direction:column;gap:.1rem}
-    .scr-box{flex-direction:column}
+    /* the scramble on its own line, Random at the left and Search at the right below it */
+    .scr-box{display:grid;grid-template-columns:auto 1fr minmax(8rem,auto);grid-template-areas:"in in in" "rnd . go"}
+    .scr-box input{grid-area:in}
+    .scr-box .rnd{grid-area:rnd;margin:0 0 .45rem .45rem;padding:.6rem .9rem}
+    .scr-box .go{grid-area:go;margin:0 .45rem .45rem 0;padding:.6rem}
     .scr-box input,.mq input{font-size:16px}
-    .go{padding:.6rem}
     .tr{grid-template-columns:minmax(0,1fr) 2.6rem}
     .tr .ty{grid-column:1;white-space:normal}
     .tr .sd{display:none}
@@ -10224,12 +10227,13 @@ export default function DRFinderPlus(){
       </header>
 
       <div className="scr">
+        {/* Random sits at the other end from Search, so one is not pressed for the other */}
         <div className="scr-box">
+          <button type="button" className="rnd" disabled={!!busy || rndBusy} onClick={randomScr}
+                  title="Random-state scramble (WCA FMC form)">{rndBusy ? '\u2026' : 'Random'}</button>
           <input type="text" value={scr} onChange={e=>setScr(e.target.value)} spellCheck={false}
                  aria-label="Scramble" placeholder="Scramble"
                  onKeyDown={e => { if(e.key === 'Enter' && !busy) go(); }}/>
-          <button type="button" className="rnd" disabled={!!busy || rndBusy} onClick={randomScr}
-                  title="Random-state scramble (WCA FMC form)">{rndBusy ? '\u2026' : 'Random'}</button>
           <button type="button" className={'go' + (busy ? ' stop' : '')} onClick={busy ? stop : () => go()}>
             {busy ? 'Stop' : 'Search'}</button>
           {busy && <div className="prog" style={{width:pct+'%'}}/>}
