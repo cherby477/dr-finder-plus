@@ -7848,10 +7848,23 @@ const CSS = `
   .go{margin:.35rem;padding:0 1.3rem;border-radius:7px;background:var(--txt);
     color:var(--bg);font-weight:600;white-space:nowrap}
   .go:hover:not(:disabled){opacity:.88}
-  .rnd{margin:.35rem 0 .35rem .35rem;padding:0 .9rem;border-radius:7px;background:transparent;color:var(--txt);
-    box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap;font-weight:500}
-  .rnd:hover:not(:disabled){box-shadow:inset 0 0 0 1px var(--txt)}
-  .rnd:disabled{opacity:.5;cursor:default}
+  /* quiet text buttons under the scramble, away from Search: Random scramble, then the history */
+  .scr-ln{display:flex;flex-wrap:wrap;gap:.2rem 1.3rem;margin:.45rem 0 0 .2rem}
+  .rnd-t{padding:.2rem .1rem;background:none;color:var(--mut);font-size:.8rem;
+    text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line2)}
+  .rnd-t:hover:not(:disabled){color:var(--txt)}
+  .rnd-t:disabled{opacity:.5;cursor:default}
+  .hist{list-style:none;margin:0;padding:0}
+  .hist li{display:flex;align-items:flex-start;gap:.4rem;border-bottom:1px solid var(--line)}
+  .hist li:last-child{border-bottom:0}
+  .hist .hs{flex:1;min-width:0;text-align:left;background:none;padding:.55rem .3rem;color:var(--txt);border-radius:6px}
+  .hist .hs:hover{background:var(--sunk)}
+  .hist .hs code{display:block;font-family:var(--mono);font-size:.85rem;white-space:normal;word-break:break-word;line-height:1.45}
+  .hist .hs small{display:block;color:var(--dim);font-size:.74rem;margin-top:.15rem}
+  .hist .hs.cur code{font-weight:700}
+  .hist .hx{background:none;color:var(--dim);font-size:1.1rem;line-height:1;padding:.55rem .4rem}
+  .hist .hx:hover{color:var(--txt)}
+  .hist-e{color:var(--mut);font-size:.85rem;margin:0}
   .go:disabled{opacity:.5;cursor:default}
   .go.stop{background:transparent;color:var(--txt);box-shadow:inset 0 0 0 1px var(--line2)}
   .prog{position:absolute;left:0;bottom:0;height:2px;background:var(--dr);
@@ -8220,11 +8233,9 @@ const CSS = `
   @media (max-width:560px){
     .wrap{padding:.9rem 1rem 2rem;font-size:13px}
     .top{flex-direction:column;gap:.1rem}
-    /* the scramble on its own line, Random at the left and Search at the right below it */
-    .scr-box{display:grid;grid-template-columns:auto 1fr minmax(8rem,auto);grid-template-areas:"in in in" "rnd . go"}
-    .scr-box input{grid-area:in}
-    .scr-box .rnd{grid-area:rnd;margin:0 0 .45rem .45rem;padding:.6rem .9rem}
-    .scr-box .go{grid-area:go;margin:0 .45rem .45rem 0;padding:.6rem}
+    /* the scramble on its own line, Search full width below it */
+    .scr-box{flex-direction:column}
+    .scr-box .go{margin:0 .45rem .45rem;padding:.6rem}
     .scr-box input,.mq input{font-size:16px}
     .tr{grid-template-columns:minmax(0,1fr) 2.6rem}
     .tr .ty{grid-column:1;white-space:normal}
@@ -9488,6 +9499,17 @@ export default function DRFinderPlus(){
   };
   // a random-state scramble in the WCA FMC form, put in the scramble box
   const [rndBusy,setRndBusy]=useState(false);
+  // Past scrambles: every scramble searched, newest first (the same scramble moves back to the top).
+  const HIST_KEY = 'drfp-scrhist', HIST_MAX = 300;
+  const [hist,setHist]=useState(() => { try{ const v = JSON.parse(localStorage.getItem(HIST_KEY) || '[]');
+    return Array.isArray(v) ? v.filter(x => x && typeof x.s === 'string') : []; }catch(e){ return []; } });
+  const [openHist,setOpenHist]=useState(false);
+  const histSet = f => setHist(h => { const n = f(h); try{ localStorage.setItem(HIST_KEY, JSON.stringify(n)); }catch(e){} return n; });
+  const histAdd = t => { const k = t.trim().replace(/\s+/g, ' '); if(!k) return;
+    histSet(h => [{ s: k, t: Date.now() }, ...h.filter(x => x.s !== k)].slice(0, HIST_MAX)); };
+  const histTime = t => { const d = new Date(t), z = n => String(n).padStart(2, '0'), now = new Date();
+    return (d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '-' : '') +
+      z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); };
   const randomScr = () => {
     if(__scrQ.length){ setScr(__scrQ.shift()); scrQSave(); scrFill(); return; }
     setRndBusy(true);
@@ -9507,6 +9529,7 @@ export default function DRFinderPlus(){
     const part = !!only;
     const scr0 = part ? resScr : scr;
     if(!scr0.trim()){ setErr('Enter a scramble.'); return; }
+    if(!part) histAdd(scr0);
     const useNiss = drNiss;
     if(part){ if(only.dr) setRaw(null); }
     else { setRes(null); setRaw(null); setResScr(scr); }
@@ -10227,16 +10250,20 @@ export default function DRFinderPlus(){
       </header>
 
       <div className="scr">
-        {/* Random sits at the other end from Search, so one is not pressed for the other */}
         <div className="scr-box">
-          <button type="button" className="rnd" disabled={!!busy || rndBusy} onClick={randomScr}
-                  title="Random-state scramble (WCA FMC form)">{rndBusy ? '\u2026' : 'Random'}</button>
           <input type="text" value={scr} onChange={e=>setScr(e.target.value)} spellCheck={false}
                  aria-label="Scramble" placeholder="Scramble"
                  onKeyDown={e => { if(e.key === 'Enter' && !busy) go(); }}/>
           <button type="button" className={'go' + (busy ? ' stop' : '')} onClick={busy ? stop : () => go()}>
             {busy ? 'Stop' : 'Search'}</button>
           {busy && <div className="prog" style={{width:pct+'%'}}/>}
+        </div>
+        {/* Random scramble and the history: quiet text buttons under the bar, away from Search */}
+        <div className="scr-ln">
+          <button type="button" className="rnd-t" disabled={!!busy || rndBusy} onClick={randomScr}
+                  title="Random-state scramble (WCA FMC form)">{rndBusy ? 'Random scramble \u2026' : 'Random scramble'}</button>
+          <button type="button" className="rnd-t" onClick={()=>setOpenHist(true)}
+                  title="Scrambles searched before">Past scrambles</button>
         </div>
         <div className="scr-st">
           {err ? <span className="err">{err}</span>
@@ -10728,6 +10755,33 @@ export default function DRFinderPlus(){
                   <span className="mv">{t}</span><span className="k">{A.XS_FE_CLASS[i]}</span>
                 </button>))}
             </div>
+          </div>
+        </div>
+      </div>)}
+
+      {openHist && (
+      <div className="modal-bg" onClick={()=>setOpenHist(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>Past scrambles</span>
+            {hist.length > 0 && <button type="button" className="ghost" onClick={()=>{
+              if(window.confirm('Remove all ' + hist.length + ' past scrambles?')) histSet(() => []); }}>Clear all</button>}
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenHist(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            {hist.length ? (
+            <ul className="hist">
+              {hist.map(x => (
+              <li key={x.s}>
+                <button type="button" className={'hs' + (x.s === scr.trim().replace(/\s+/g, ' ') ? ' cur' : '')}
+                        onClick={()=>{ setScr(x.s); setOpenHist(false); }} title="Put this scramble in the box">
+                  <code>{x.s}</code><small>{histTime(x.t)}</small>
+                </button>
+                <button type="button" className="hx" aria-label="Remove" title="Remove"
+                        onClick={()=>histSet(h => h.filter(y => y.s !== x.s))}>&times;</button>
+              </li>))}
+            </ul>)
+            : <p className="hist-e">No scrambles yet. Each scramble you search is kept here.</p>}
           </div>
         </div>
       </div>)}
