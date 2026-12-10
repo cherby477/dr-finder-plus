@@ -4098,6 +4098,9 @@ const WA_GROUPS = [{ t:'R', rzp:'DR-4c4e 0fs' }, { t:'R U L', rzp:'DR-3c2e 1fs' 
 // the recon leaves the zeros out unless asked
 const efFull = r => { const m = /^(\S+)(?: (\d+)fs)?(?: (\d+)fd)?$/.exec(r);
   return m ? m[1] + ' ' + (m[2] || 0) + 'fs ' + (m[3] || 0) + 'fd' : r; };
+// the wrong-axis RZP class each trigger group sets up to: [corners, edges, fs] as W.waRZP
+// counts them (R: 4c4e 0fs, R U L: 3c2e 1fs, R U R: 7c8e 1fs)
+const WA_RZP_CLS = [[4, 4, 0], [3, 2, 1], [7, 8, 1]];
 const WA_GROUP_OF = (() => {
   const of = [0, 1, 1, 2, 2], m = new Map();
   WA_TRIGGERS.forEach((grp, gi) => { for(const t of grp){
@@ -4349,15 +4352,30 @@ function stages(nm, im, drAxis, trg, X0, waTrg){
       if(waTrg && !waTrg[WA_GROUP_OF.get(seq.slice(seq.length - L).join(' '))]) continue;
       const cut = side ? [nm.length, im.length - L] : [nm.length - L, im.length];
       const tax = C.FACE_AXIS[seq[seq.length - 1][0]];
-      let want = null;
-      if(X0){ want = trigClass(seq.slice(seq.length - L), side, drAxis);
-              if(want === '0c0e') continue; }
-      const wp = rzpBefore(cut, tax, want);
+      const grp = WA_GROUP_OF.get(seq.slice(seq.length - L).join(' '));
+      let want = null, wp;
+      if(X0){
+        want = trigClass(seq.slice(seq.length - L), side, drAxis);
+        if(want === '0c0e' || tax === drAxis) continue;
+        // The wrong-axis RZP brings the DR-colour corners onto the faces of axis b, the
+        // axis neither of the DR nor of the trigger's last move; the set-up to the trigger
+        // turns b quarter turns and half turns only (Wrongaxis DR: <R2, L2, F, B, U2, D2>
+        // for an F/B RZP).  So the RZP ends at the last quarter turn off axis b in front of
+        // the trigger, and the cube there shows the trigger's wrong-axis RZP class.
+        const bax = 3 - drAxis - tax;
+        const offB = (q, upto) => { for(let k = upto; k > 0; k--)
+          if(C.MOVE_AMT[q[k - 1]] !== 2 && C.FACE_AXIS[q[k - 1][0]] !== bax) return k; return 0; };
+        wp = [offB(nm, cut[0]), offB(im, cut[1])];
+        const sR = stAt(wp[0], wp[1]), k = W.waRZP(side ? S.invert(sR) : sR, drAxis, bax);
+        const ex = WA_RZP_CLS[grp];
+        if(!ex || k.c !== ex[0] || k.e !== ex[1] || k.fs !== ex[2]) continue;
+      } else wp = rzpBefore(cut, tax, want);
       if(!wp) continue;
       const ep = [at(nm, drAxis, cut[0]), at(im, drAxis, cut[1])];
       if(!waOK(ep)) continue;
-      waCands.push({ side, len: L, cut, waPos: ep, wa: ep[0] + ep[1],
-                     grp: WA_GROUP_OF.get(seq.slice(seq.length - L).join(' ')),
+      // the RZP cannot end before the wrong-axis EO
+      wp = [Math.max(wp[0], ep[0]), Math.max(wp[1], ep[1])];
+      waCands.push({ side, len: L, cut, waPos: ep, wa: ep[0] + ep[1], grp, tax,
                      wrzpPos: wp, wrzp: wp[0] + wp[1], cls: want });
       if(!X0) break;
     }
@@ -4644,8 +4662,18 @@ function route(nm, im, drAxis, lim, X0){
   } else if(L.wrongAxis){
     for(const c of st.waCands){
       if(c.wa > L.waEo) continue;
-      const v = forAxis(drAxis, c.cut), c2 = waAgain(v, c);
+      let v = forAxis(drAxis, c.cut), c2 = waAgain(v, c);
       if(!c2) continue;
+      // half turns on the trigger's axis right before the RZP's last quarter turn belong to
+      // the set-up after it (R2 F2 B -> R2 B F2): write them there and read again
+      if(c2.tax != null){
+        const nm2 = rotateStage(v.nm, c2.tax, c2.wrzpPos[0]), im2 = rotateStage(v.im, c2.tax, c2.wrzpPos[1]);
+        if(nm2 !== v.nm || im2 !== v.im){
+          const st2 = stages(nm2, im2, drAxis, L.triggers, X0, L.waTrg);
+          const c3 = st2.waCands.find(d => d.side === c.side && d.len === c.len);
+          if(c3){ v = { nm: nm2, im: im2, st: st2, end: [nm2.length, im2.length] }; c2 = c3; }
+        }
+      }
       const ep = c2.waPos, e2 = ep[0] + ep[1];
       const mp = [Math.max(ep[0], c2.wrzpPos[0]), Math.max(ep[1], c2.wrzpPos[1])];
       const mt = mp[0] + mp[1];
@@ -4709,8 +4737,10 @@ function describe(nm, im, drAxis, lim, htr, X0){
       : [
           [seg([0,0], r.eoPos),
            (r.kind.startsWith('wrong') ? 'wrong-axis EO' : 'EO') + ' (' + AX[r.eoAxis] + ')', r.eo],
-          [seg(r.eoPos, midPos), (drmAt(midPos) || 'RZP')
-             + (r.waGrp != null && WA_GROUPS[r.waGrp] ? ' ' + WA_GROUPS[r.waGrp].rzp.split(' ')[1] : ''), r.mid],
+          // a wrong-axis RZP is named by its wrong-axis class (corners on the b faces, checked
+          // when the reading was made), not by the cube's DR class on the DR axis
+          [seg(r.eoPos, midPos), r.waGrp != null && WA_GROUPS[r.waGrp] ? WA_GROUPS[r.waGrp].rzp
+             : (drmAt(midPos) || 'RZP'), r.mid],
           [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
         ],
   };
