@@ -9121,8 +9121,14 @@ export default function DRFinderPlus(){
   const [openPref,setOpenPref]=useState(false);
   const [prefPage,setPrefPage]=useState(null);   // null: the Settings home, or one group
   const [prevS,setPrevS]=useState('edh');         // the Recon preview's sample
-  // a Recon setting that only shows on one kind of solution brings its sample up
-  const setR = (o, smp) => { setPref(o); if(smp) setPrevS(smp); };
+  // a Recon setting: when it changes nothing on the sample in the preview, the first sample
+  // it does change comes up, so every change shows
+  const setR = o => {
+    const X = "R' U' F ... R' U' F", f0 = { ...pref, scr: X }, f1 = { ...pref, ...o, scr: X };
+    const shows = id => { const q = reconSample(id); return reconText(q, f0) !== reconText(q, f1); };
+    if(!shows(prevS)){ const hit = RECON_SAMPLES.map(x => x[0]).find(shows); if(hit) setPrevS(hit); }
+    setPref(o);
+  };
   const [pref,setPrefRaw]=useState(() => {
     try{ const v = JSON.parse(localStorage.getItem('drfp-settings') || 'null');
          if(v && typeof v === 'object'){
@@ -10553,17 +10559,17 @@ export default function DRFinderPlus(){
             <PSec title="Comments">
               <div className="prow"><span>Comment mark</span>
                 <input type="text" className="pin" value={pref.mark} maxLength={4} aria-label="Comment mark"
-                       onChange={e=>setPref({ mark: e.target.value })}/></div>
-              <Check on={pref.markSp !== false} onChange={v=>setPref({ markSp: v })}>Space after the mark</Check>
-              <Check on={pref.comma !== false} onChange={v=>setPref({ comma: v })} help="comma">Commas between the parts</Check>
-              <Check on={!!pref.lower} onChange={v=>setPref({ lower: v })}>Lower-case labels</Check>
+                       onChange={e=>setR({ mark: e.target.value })}/></div>
+              <Check on={pref.markSp !== false} onChange={v=>setR({ markSp: v })}>Space after the mark</Check>
+              <Check on={pref.comma !== false} onChange={v=>setR({ comma: v })} help="comma">Commas between the parts</Check>
+              <Check on={!!pref.lower} onChange={v=>setR({ lower: v })}>Lower-case labels</Check>
             </PSec>
 
             <PSec title="Move count">
-              <Seg small value={pref.count} onChange={v=>setPref({ count: v })}
+              <Seg small value={pref.count} onChange={v=>setR({ count: v })}
                    options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/>
               <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
-                <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check>
+                <Check on={pref.paren} onChange={v=>setR({ paren: v })}>Count in ( )</Check>
                 <div className={pref.count === 'total' ? 'dis' : ''}>
                   <Check on={!!pref.cancelN} onChange={v=>setR({ cancelN: v }, prevS === 'sh' ? null : 'ps')} help="cancelN">Cancellations as 8-1</Check></div></div>
             </PSec>
@@ -10571,16 +10577,16 @@ export default function DRFinderPlus(){
             <PSec title="Lines">
               <div className="prow"><span className="chk-l"><span>Empty step</span><Help k="empty" name="Empty step"/></span>
                 <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
-                       aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
-              <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
+                       aria-label="Empty step" onChange={e=>setR({ empty: e.target.value })}/></div>
+              <Check on={pref.rzpOwn !== false} onChange={v=>setR({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
               <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
-                <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })} help="rzpComma">Comma after the RZP</Check></div>
+                <Check on={!!pref.rzpComma} onChange={v=>setR({ rzpComma: v })} help="rzpComma">Comma after the RZP</Check></div>
               <div className={'sub-set prow' + (pref.rzpOwn !== false ? '' : ' dis')}><span>Named</span>
-                <Seg small raw inline value={pref.rzpLab || 'rzp'} onChange={v=>setPref({ rzpLab: v })}
+                <Seg small raw inline value={pref.rzpLab || 'rzp'} onChange={v=>setR({ rzpLab: v })}
                      options={[['cls','DR-4c4e'],['rzp','RZP'],['rzpcls','RZP 4c4e']]}/></div>
-              <Check on={pref.htrLine} onChange={v=>setPref({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
+              <Check on={pref.htrLine} onChange={v=>setR({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
               <div className="prow"><span>Last line</span>
-                <Seg small raw inline value={pref.finLab === 'solved' ? 'solved' : 'finish'} onChange={v=>setPref({ finLab: v })}
+                <Seg small raw inline value={pref.finLab === 'solved' ? 'solved' : 'finish'} onChange={v=>setR({ finLab: v })}
                      options={[['finish','finish'],['solved','solved']]}/></div>
             </PSec>
 
@@ -10610,10 +10616,10 @@ export default function DRFinderPlus(){
             </PSec>
 
             <PSec title="DR lines">
-              <Seg small value={pref.drWord || 'space'} onChange={v=>setPref({ drWord: v })}
+              <Seg small value={pref.drWord || 'space'} onChange={v=>setR({ drWord: v })}
                    options={[['space','DR 4b2 2e'],['dr','DR'],['sub','HTR subset'],['both','both']]}/>
-              <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
-              <Check on={!!pref.drNoE} onChange={v=>setPref({ drNoE: v })}>Leave out the edges</Check>
+              <Check on={!!pref.drAx} onChange={v=>setR({ drAx: v })}>Write the DR axis</Check>
+              <Check on={!!pref.drNoE} onChange={v=>setR({ drNoE: v })}>Leave out the edges</Check>
               <Check on={pref.fixName === true} onChange={v=>setR({ fixName: v }, 'xs')} help="fixName">DR-Xs: write "slice fix"</Check>
               <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
             </PSec>
@@ -10629,11 +10635,11 @@ export default function DRFinderPlus(){
             </PSec>
 
             <PSec title="Layout">
-              <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
-              <Check on={pref.align} onChange={v=>setPref({ align: v })}>Line up the comments</Check>
-              <Check on={pref.full} onChange={v=>setPref({ full: v })}>Add the whole solution</Check>
+              <Check on={!!pref.scrLine} onChange={v=>setR({ scrLine: v })}>Add the scramble</Check>
+              <Check on={pref.align} onChange={v=>setR({ align: v })}>Line up the comments</Check>
+              <Check on={pref.full} onChange={v=>setR({ full: v })}>Add the whole solution</Check>
               <div className={'sub-set' + (pref.full ? '' : ' dis')}>
-                <Check on={pref.fullCount} onChange={v=>setPref({ fullCount: v })}>with its move count</Check></div>
+                <Check on={pref.fullCount} onChange={v=>setR({ fullCount: v })}>with its move count</Check></div>
             </PSec>
             </>)}
             {prefPage === 'Display' && (<>
