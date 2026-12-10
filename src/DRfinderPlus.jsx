@@ -7914,8 +7914,10 @@ const CSS = `
   /* Best solutions in two columns when there is room (the page widens for it) */
   .wrap.best2 .shell{max-width:1880px}
   .bgrid{container-type:inline-size}
+  .bfam{display:contents}
   @container (min-width:900px){
     .bgrid.two .bgrid-in{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.4rem;align-items:start}
+    .bgrid.two .bfam > :first-child{grid-column-start:1}
   }
   .rcard-hd{display:flex;align-items:baseline;gap:.7rem;margin-bottom:.15rem}
   .rcard-hd h2{font-size:.98rem;font-weight:600;margin:0}
@@ -10209,19 +10211,25 @@ export default function DRFinderPlus(){
           </div>)}
 
         {tab==='opt' && <div className={'bgrid' + (pref.best2 ? ' two' : '')}><div className="bgrid-in">
+          {/* each family starts its own row in two columns: EDH | wrong-axis DR, then EO-free, ... */}
+          <div className="bfam">
           {groups.map(g => g.all.length
             ? <Best key={g.id} id={g.id} name={g.name} g={g} stale={drStale && staleNote}/>
             : <Empty key={g.id} name={g.name}
                      msg={busy && (!raw || raw.list.length === 0 || drPartial) ? 'Searching\u2026'
                           : raw ? (drStale && staleNote ? 'Settings changed since the search.' : 'No solution') : 'Not searched'}/>)}
+          </div>
 
           {/* each family's ways in on their own, like DR's routes */}
+          <div className="bfam">
           {xsOn && [['s', xsOnR, 'DR-Xs'], ['c', xsCoOn, 'CO first']].map(([l, o, nm]) => o && (
             xsBy[l] && xsBy[l].all.length
             ? <Best key={l} id={'xs' + l} name={nm} g={xsBy[l]} stale={xsStale && staleNote}/>
             : <Empty key={l} name={nm} msg={busy && !xsFinished ? 'Searching\u2026'
                                       : !xsSearched ? 'Not searched' : 'No solution'}/>))}
+          </div>
 
+          <div className="bfam">
           {on.pseudo && [['n', psLaneN, 'pseudo DR'], ['z', psLaneZ, 'EO-0s8d']].map(([l, o, nm]) => {
             if(!o) return null;
             const q = psBy[l];
@@ -10234,7 +10242,9 @@ export default function DRFinderPlus(){
               </section>
             : <Empty key={l} name={nm} msg={!(res && res.pseudo) ? (busy ? 'Searching\u2026' : 'Not searched')
                                           : q ? overMsg(capOf('ps')) : 'No solution'}/>; })}
+          </div>
 
+          <div className="bfam">
           {zcOn && zcOnR && [['e', zcEoOn, 'DR-0cXe'], ['s', zcShOn, 'Shiftable EO']].map(([l, o, nm]) => o && (
             zcRoute && zcRoute[l] && zcRoute[l].all.length
             ? <Best key={l} id={'zc' + l} name={nm} g={zcRoute[l]} stale={zcStale && staleNote}/>
@@ -10258,6 +10268,7 @@ export default function DRFinderPlus(){
                     +{zcBest.rows.length - 5} at {zcBest.len}</button>)}
               </section>
             : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
+          </div>
         </div></div>}
 
         {tab!=='opt' && <div className="ltab"><Seg value={ltab} onChange={setLtab} options={FAMS}/></div>}
