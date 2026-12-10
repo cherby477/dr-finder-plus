@@ -9832,8 +9832,9 @@ export default function DRFinderPlus(){
   const zcRoute = useMemo(() => {
     if(!A || !res || !zcOnR || resScr !== scr) return null;
     const out = {};
-    // once the finishing has run, the rows with a finish (DR step + optimal finish)
+    // only the rows with a finish (DR step + optimal finish): none until the finishing has run
     const fin = ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
+    out.__fin = fin;
     for(const [l, st] of [['e', { ...zcSet, shOn: false }], ['s', { ...zcSet, eoOn: false }]]){
       if(l === 'e' ? !zcEoOn : !zcShOn) continue;
       const all = [];
@@ -9844,8 +9845,8 @@ export default function DRFinderPlus(){
           let r = null;
           try{ r = A.zcRead({ ...x, goal: g }, resScr, st); }catch(e){}
           if(!r) continue;
-          if(fin){ const f = x.__zf && x.__zf.lanes ? x.__zf[l] : null; if(f) all.push({ ...f, eo: r.eo, kind: r.kind }); }
-          else all.push(r);
+          const f = fin && x.__zf && x.__zf.lanes ? x.__zf[l] : null;
+          if(f) all.push({ ...f, eo: r.eo, kind: r.kind });
         }
       }
       // with "Prefer triggers", the solutions whose DR step ends in a trigger come first
@@ -9857,14 +9858,6 @@ export default function DRFinderPlus(){
     }
     return out;
   }, [res, A, resScr, scr, zcOnR, zcKey, on, lim, zcDrTrig, zcEoOn, zcShOn]);
-  const zcBest = (() => {
-    if(!zcSearched) return null;
-    const all = ZC_GOALS.filter(g => on[g] && res[g])
-      .flatMap(g => res[g].list.filter(x => x.len <= lim[g]).map(x => ({ ...x, goal: g })));
-    if(!all.length) return null;
-    const m = Math.min(...all.map(x => x.len));
-    return { len: m, rows: all.filter(x => x.len === m) };
-  })();
   // the DR search goes one axis at a time; while it runs the DR lists are partial
   const drPartial = !!busy && busy.startsWith('searching DR \u2014');
   // each way in on its own: s (Slice EO -> RZP-Xs) and c (CO first)
@@ -10255,26 +10248,8 @@ export default function DRFinderPlus(){
           {zcOn && zcOnR && [['e', zcEoOn, 'DR-0cXe'], ['s', zcShOn, 'Shiftable EO']].map(([l, o, nm]) => o && (
             zcRoute && zcRoute[l] && zcRoute[l].all.length
             ? <Best key={l} id={'zc' + l} name={nm} g={zcRoute[l]} stale={zcStale && staleNote}/>
-            : <Empty key={l} name={nm} msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>))}
-          {zcOn && !zcOnR && (zcBest
-            ? <section className="rcard">
-                <div className="rcard-hd"><h2>DR-0cXe</h2>
-                  <span className="best"><b>{zcBest.len}</b> moves</span></div>
-                <div className="tbl">
-                  {zcBest.rows.slice(0, openOpt.zc ? undefined : 5).map((x, i) => (
-                    <div className="tr" key={i}>
-                      <code>{A.fmt(x)}</code>
-                      <span className="ty">{typeOf(x)}</span>
-                      <span className="n">{x.len}</span>
-                      <span className="sd">{SIDE_LABEL[x.side]}</span>
-                    </div>))}
-                </div>
-                {zcBest.rows.length > 5 && (
-                  <button type="button" className="fold" onClick={() => setOpenOpt({ ...openOpt, zc: !openOpt.zc })}>
-                    <Car open={openOpt.zc}/>
-                    +{zcBest.rows.length - 5} at {zcBest.len}</button>)}
-              </section>
-            : <Empty name="DR-0cXe" msg={busy && !zcDone ? 'Searching\u2026' : !zcSearched ? 'Not searched' : 'No solution'}/>)}
+            : <Empty key={l} name={nm} msg={busy && (!zcDone || !(zcRoute && zcRoute.__fin)) ? 'Searching\u2026' : !zcSearched ? 'Not searched'
+                                           : !(zcRoute && zcRoute.__fin) ? 'Not finished' : 'No solution'}/>))}
           </div>
         </div></div>}
 
