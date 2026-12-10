@@ -8105,8 +8105,15 @@ const CSS = `
   /* the recon preview stays in view above the Recon settings */
   .prev-wrap{position:sticky;top:-1rem;z-index:2;margin:-1rem -1rem .8rem;padding:.7rem 1rem .75rem;
     background:var(--panel);border-bottom:1px solid var(--line)}
-  .prev-t{display:block;font-size:.72rem;color:var(--mut);margin-bottom:.3rem}
-  .modal-body .prev-wrap pre.prev{margin:0;max-height:9.5rem;overflow:auto;font-size:.8rem}
+  .prev-hd{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem}
+  .prev-t{font-size:.72rem;color:var(--mut)}
+  .prev-hd .seg{flex-wrap:wrap}
+  .prev-hd .seg button{padding:.25rem .45rem;font-size:.74rem}
+  .prev .pl{display:block;margin:0 -.35rem;padding:0 .35rem;border-radius:4px}
+  .prev .pl.chg{animation:plflash 1.6s ease-out}
+  @keyframes plflash{0%,25%{background:color-mix(in srgb, var(--rzp) 34%, transparent)}100%{background:transparent}}
+  @media (prefers-reduced-motion: reduce){ .prev .pl.chg{animation:none;background:color-mix(in srgb, var(--rzp) 22%, transparent)} }
+  .modal-body .prev-wrap pre.prev{margin:0;max-height:11rem;overflow:auto;font-size:.8rem;white-space:pre}
   .fmt-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;margin:.3rem 0 .6rem}
   .fmt{padding:.45rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--sunk);
     color:var(--mut);text-align:left}
@@ -8643,6 +8650,60 @@ const PREF_KEYS = {
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
   Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'helpOn', 'helpLang', 'net', 'faceCol'],
   Search: ['limPlus'] };
+// Recon samples for the Settings preview: one per kind of solution, each with the lines
+// the Recon settings act on (an RZP, a cancellation, an HTR split, a Slice EO, a Shiftable
+// EO, an EO-free RZP...), so every setting shows what it changes.  Lines are written as
+// the search gives them: [moves, label, count so far].
+const RECON_SAMPLES = [
+  ['edh', 'EO', { lines: [["U (B' R U')", 'EO (UD)', 4], ["B'", 'DR-4c4e', 5], ["(D2 L D2 B2 L' F)", 'DR (RL, 4b2,2e)', 11]],
+    htrText: "(L) R' D2 L' U2 F2 R", restText: 'F2 D2 B2 R2', htrMoves: 7, total: 22 }],
+  ['xs', 'DR-Xs', { lines: [['R', 'sEO 0s6d (FB, E-slice)', 1], ['.', 'RZP-Xs 4c4e', 1],
+      ['(U2 D F2 D2 F2 R)', 'DR-1s (FB, 2c5, layer UD)', 7], ["(F2 U2 R2 B' D2 F' R L')", 'slice fix \u2192 DR (UD, 2c3,2e)', 15]],
+    htrText: "U B2 R2 U B2 U'", restText: 'B2', htrMoves: 6, total: 22 }],
+  ['ps', 'pseudo DR', { lines: [['(L2 D)', 'EO (FB)', 2], ['.', 'pseudo DR-4c4e', 2],
+      ["L U2 B2 R2 B' R B' L", 'pseudo DR (RL, 4b4, layer FB)', 10], ["L' R' B' F'", 'DR (FB, 4b4,4e)', 12]],
+    finText: "(L' U2 L D2 R2 B2 R' D2 L)", total: 21 }],
+  ['sh', 'Shiftable EO', { lines: [['.', 'EO-2s2d (RL\u2192FB)', 0], ['.', '(DR-0c4e)-3c2e', 0],
+      ['F2 U2 B U B', 'DR-0c4e (UD, 4b2)', 5], ["(U B2 R' F2 B2 L')", 'DR (UD, 2c3,2e)', 11]],
+    htrText: "(U' B2 L2 U R2 F2 U')", restText: '(F2 D2 B2 F2)', htrMoves: 7, total: 21 }],
+  ['ef', 'EO-free', { lines: [['.', 'EO-2s2d', 0], ["L'", 'DR-6c6e 0fs 1fd', 1], ["(F2 L2 F2 U2 D' L2 F2 R)", 'DR (UD, 2c5,2e)', 9]],
+    htrText: "F U2 B (U2 B' R2 B D2 B')", restText: '(R2 D2 F2 D2)', htrMoves: 9, total: 22 }],
+];
+// a sample as a recon: its one-line solution (normal moves, then the inverse moves undone,
+// same-face turns merged) for "Add the whole solution"
+function reconSample(id){
+  const e = RECON_SAMPLES.find(x => x[0] === id) || RECON_SAMPLES[0], q = { ...e[2], fin: [] };
+  const N = [], I = [];
+  for(const t of [...q.lines.map(l => l[0]), q.htrText || q.finText || '', q.restText || '']){ const [n, i] = mvSides(t || '.'); N.push(...n); I.push(...i); }
+  const amt = m => m.length === 1 ? 1 : m[1] === '2' ? 2 : 3, mk = (f, a) => a === 1 ? f : a === 2 ? f + '2' : f + "'";
+  const lin = [];
+  for(const m of [...N, ...I.slice().reverse().map(m => mk(m[0], 4 - amt(m) === 4 ? 2 : (4 - amt(m)) % 4 || 2))]){
+    const t = lin[lin.length - 1];
+    if(t && t[0] === m[0]){ const a = (amt(t) + amt(m)) % 4; lin.pop(); if(a) lin.push(mk(m[0], a)); } else lin.push(m);
+  }
+  return { ...q, lin };
+}
+// The preview: the recon of a sample, the lines a change of setting touched lit up for a
+// moment.  The sample is written again with the settings before the change and the two are
+// compared, so a change that also brings up another sample lights its lines too; switching
+// the sample alone lights nothing.
+function ReconPreview({ id, f }){
+  const prev = useRef(null), [mark, setMark] = useState({ id: null, chg: [], n: 0 });
+  const q = reconSample(id), text = reconText(q, f), lines = text.split('\n');
+  const fk = JSON.stringify(f);
+  useEffect(() => {
+    const p = prev.current;
+    if(p && p.fk !== fk){
+      const old = reconText(q, p.f).split('\n');
+      const chg = lines.map((l, i) => l !== old[i]);
+      setMark(m => ({ id, chg, n: m.n + 1 }));
+    } else if(p && p.id !== id) setMark(m => ({ id, chg: [], n: m.n }));
+    prev.current = { id, f, fk };
+  }, [fk, id]);
+  const chg = mark.id === id ? mark.chg : [];
+  return (<pre className="prev">{lines.map((l, i) =>
+    <span key={i + '.' + (chg[i] ? mark.n : 0)} className={'pl' + (chg[i] ? ' chg' : '')}>{l || ' '}</span>)}</pre>);
+}
 // a group of settings on a Settings page
 const PSec = ({ title, children }) => (
   <section className="psec"><h4>{title}</h4><div className="psec-b">{children}</div></section>
@@ -8788,7 +8849,8 @@ function coReduce(seq){
   return { coReduce, coRead };
 }
 const { coReduce, coRead } = __coLib();
-const isRzpLab = lab => /^(DR-\d+c\d+e|pseudo DR-\d+c\d+e|RZP|\(DR-0c\d+e\)-)/.test(lab);
+// an RZP line's label (not a DR-0cXe goal line, "DR-0c4e (UD, 4b2)", which starts the same way)
+const isRzpLab = lab => !FAM_LAB.test(lab) && /^(DR-\d+c\d+e|pseudo DR-\d+c\d+e|RZP|\(DR-0c\d+e\)-)/.test(lab);
 function reconParts(q, f = PREF_DEF){
   let rows = q.lines.slice();
   if(!q.noFin){
@@ -9061,6 +9123,9 @@ export default function DRFinderPlus(){
                    ['0c4'],['4a4','4b4'],['2c4'],['4b5'],['2c5']];
   const [openPref,setOpenPref]=useState(false);
   const [prefPage,setPrefPage]=useState(null);   // null: the Settings home, or one group
+  const [prevS,setPrevS]=useState('edh');         // the Recon preview's sample
+  // a Recon setting that only shows on one kind of solution brings its sample up
+  const setR = (o, smp) => { setPref(o); if(smp) setPrevS(smp); };
   const [pref,setPrefRaw]=useState(() => {
     try{ const v = JSON.parse(localStorage.getItem('drfp-settings') || 'null');
          if(v && typeof v === 'object'){
@@ -10476,14 +10541,13 @@ export default function DRFinderPlus(){
             </PSec>
             </>)}
             {prefPage === 'Recon' && (<>
-            {/* the recon as the settings write it, kept in view while they change */}
-            <div className="prev-wrap"><span className="prev-t">Preview</span>
-            <pre className="prev">{reconText(
-              (groups.find(g => g.all.length) || {}).opt?.[0] || psRoute || xs.opt[0] || {
-                lines: [["U (B' R U')", 'EO (UD)', 4], ["B'", 'DR-4c4e', 5], ["(D2 L D2 B2 L' F)", 'DR (RL, 4b2,2e)', 11]],
-                finText: "(L) R' D2 L' U2 F2 R F2 D2 B2 R2", htrText: "(L) R' D2 L' U2 F2 R", restText: "F2 D2 B2 R2",
-                htrMoves: 7, fin: [], total: 22,
-                lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre></div>
+            {/* the recon of a sample as the settings write it, kept in view while they change;
+                the lines a change touched light up */}
+            <div className="prev-wrap">
+              <div className="prev-hd"><span className="prev-t">Preview</span>
+                <Seg small raw inline value={prevS} onChange={setPrevS}
+                     options={RECON_SAMPLES.map(([k, n]) => [k, nmT(n)])}/></div>
+              <ReconPreview id={prevS} f={{ ...prefR, scr: "R' U' F ... R' U' F" }}/></div>
 
             <PSec title="Comments">
               <div className="prow"><span>Comment mark</span>
@@ -10500,7 +10564,7 @@ export default function DRFinderPlus(){
               <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
                 <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check>
                 <div className={pref.count === 'total' ? 'dis' : ''}>
-                  <Check on={!!pref.cancelN} onChange={v=>setPref({ cancelN: v })} help="cancelN">Cancellations as 8-1</Check></div></div>
+                  <Check on={!!pref.cancelN} onChange={v=>setR({ cancelN: v }, prevS === 'sh' ? null : 'ps')} help="cancelN">Cancellations as 8-1</Check></div></div>
             </PSec>
 
             <PSec title="Lines">
@@ -10518,14 +10582,16 @@ export default function DRFinderPlus(){
             </PSec>
 
             <PSec title="EO lines">
-              <Check on={pref.eoAx === true} onChange={v=>setPref({ eoAx: v })}>Write the EO axis</Check>
+              <Check on={pref.eoAx === true} onChange={v=>setR({ eoAx: v }, prevS === 'edh' || prevS === 'ps' ? null : 'edh')}>Write the EO axis</Check>
               <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
                 <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check></div>
-              <Check on={pref.seoXsYd !== false} onChange={v=>setPref({ seoXsYd: v })}>Slice EO: write the EO-XsYd</Check>
+              <Check on={pref.seoXsYd !== false} onChange={v=>setR({ seoXsYd: v }, 'xs')}>Slice EO: write the EO-XsYd</Check>
               <div className="prow col"><span>Shiftable EO</span>
-                <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setPref({ shLab: v })}
+                <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setR({ shLab: v }, 'sh')}
                      options={[['xs','EO-XsXd'],['name','Shiftable EO'],['both','Shiftable EO (EO-XsXd)']]}/></div>
-              <Check on={pref.zeroF} onChange={v=>setPref({ zeroF: v })} help="zeroF">EO-free: write 0fs / 0fd</Check>
+              <div className={pref.rzpOwn !== false && pref.rzpLab !== 'rzp' ? '' : 'dis'}
+                   title="Shows on an RZP line of its own, named by its class">
+                <Check on={pref.zeroF} onChange={v=>setR({ zeroF: v }, 'ef')} help="zeroF">EO-free: write 0fs / 0fd</Check></div>
               <p className="fam-ex"><code>{eoLabel('EO (UD)', pref)}</code><br/><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code><br/><code>{eoLabel('EO-2s2d (RL\u2192FB)', pref)}</code></p>
             </PSec>
 
@@ -10534,15 +10600,15 @@ export default function DRFinderPlus(){
                    options={[['space','DR 4b2 2e'],['dr','DR'],['sub','HTR subset'],['both','both']]}/>
               <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
               <Check on={!!pref.drNoE} onChange={v=>setPref({ drNoE: v })}>Leave out the edges</Check>
-              <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
+              <Check on={pref.fixName === true} onChange={v=>setR({ fixName: v }, 'xs')} help="fixName">DR-Xs: write "slice fix"</Check>
               <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
             </PSec>
 
             <PSec title={nmT('DR-Xs, pseudo DR and DR-0cXe lines')}>
-              <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
-              <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
+              <Check on={pref.famSub !== false} onChange={v=>setR({ famSub: v }, prevS === 'ps' || prevS === 'sh' ? null : 'xs')}>Write the HTR subset</Check>
+              <Check on={pref.famCF !== false} onChange={v=>setR({ famCF: v }, prevS === 'ps' || prevS === 'sh' ? null : 'xs')} help="cf">Write the color and face</Check>
               <div className={'prow' + (pref.famSub === false ? ' dis' : '')}><span>{nmT('DR-Xs')}</span>
-                <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setPref({ xsStyle: v })}
+                <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setR({ xsStyle: v }, 'xs')}
                      options={[['name','DR-1s' + sepOf(pref) + '4b2'],['short','4b2-1s']]}/></div>
               <p className="fam-ex"><code>{famLabel('DR-1s (FB, 4b2, layer UD)', pref)}</code><br/>
                 <code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
