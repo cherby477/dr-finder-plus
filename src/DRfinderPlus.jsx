@@ -6162,6 +6162,8 @@ const ZX_DEF = { mode: 'plus', plus: 2, sep: true, len: 6, trig: true };
 //   0c4e  R U2 D2 L            a side quarter turn, both DR faces half, the opposite side face
 //   0c8e  R U2 D2 F2 B2 R      a side quarter turn, both DR faces, both third-axis faces, the
 //                              same side face
+// and the same with the DR axis and the third axis swapped inside (R F2 U2 F2 R, R F2 B2 L,
+// R F2 B2 U2 D2 R): they set up the same classes from a DR.
 // With "Prefer triggers" on, a row's DR steps that end in its class's trigger (on either
 // side) are used when there are any, and a DR-0cXe solution with a trigger is shown before
 // one without, whatever the lengths.
@@ -6170,21 +6172,23 @@ function zcTrigTail(goal, seq, a){
   const ax = m => C.FACE_AXIS[m[0]], half = m => m[1] === '2', qt = m => !half(m);
   const n = seq.length, t = k => seq[n - k];
   const isSide = m => ax(m) !== a && qt(m);
+  // the half turns inside may be on either axis other than the side faces' one: the DR
+  // axis or the third axis (R F2 B2 L sets up the same DR-0c4e as R U2 D2 L)
+  const inner = (m, q) => half(m) && ax(m) !== ax(q);
   if(goal === '0c4e' && n >= 4){
     const [q1, h1, h2, q2] = [t(4), t(3), t(2), t(1)];
-    if(isSide(q1) && isSide(q2) && ZC_OPP[q1[0]] === q2[0] && half(h1) && half(h2)
-       && ax(h1) === a && ax(h2) === a && h1[0] !== h2[0]) return true;
+    if(isSide(q1) && isSide(q2) && ZC_OPP[q1[0]] === q2[0] && inner(h1, q1) && inner(h2, q1)
+       && ax(h1) === ax(h2) && h1[0] !== h2[0]) return true;
   }
   if(goal === '0c2e' && n >= 5){
     const [q1, h1, g, h2, q2] = [t(5), t(4), t(3), t(2), t(1)];
-    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && half(h1) && half(h2) && h1[0] === h2[0] && ax(h1) === a
-       && half(g) && ax(g) !== a && ax(g) !== ax(q1)) return true;
+    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && inner(h1, q1) && inner(h2, q1) && h1[0] === h2[0]
+       && inner(g, q1) && ax(g) !== ax(h1)) return true;
   }
   if(goal === '0c8e' && n >= 6){
     const [q1, a1, a2, b1, b2, q2] = [t(6), t(5), t(4), t(3), t(2), t(1)];
-    const third = m => ax(m) !== a && ax(m) !== ax(q1);
-    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && [a1, a2, b1, b2].every(half)
-       && ax(a1) === a && ax(a2) === a && a1[0] !== a2[0] && third(b1) && third(b2) && b1[0] !== b2[0]) return true;
+    if(isSide(q1) && isSide(q2) && q1[0] === q2[0] && [a1, a2, b1, b2].every(m => inner(m, q1))
+       && ax(a1) === ax(a2) && a1[0] !== a2[0] && ax(b1) === ax(b2) && b1[0] !== b2[0] && ax(a1) !== ax(b1)) return true;
   }
   return false;
 }
@@ -8273,7 +8277,7 @@ const HELP = {
   rzpDuring: ['Allow the RZP itself to use both sides.'],
   mq: ["Shows the solutions that contain these moves in a row, as written: R U F does not match R U F' or R U2 F. Without ( ) the moves are looked for on both the normal and the inverse side; in ( ) only on the inverse side. R U (F) looks for R U on the normal side and F on the inverse side."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
-  zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R\n0c4e: R U2 D2 L\n0c8e: R U2 D2 F2 B2 R"],
+  zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R, R F2 U2 F2 R\n0c4e: R U2 D2 L, R F2 B2 L\n0c8e: R U2 D2 F2 B2 R, R F2 B2 U2 D2 R"],
   eoDet: ["FB-type EO: set a separate move limit for EOs that end with opposite quarter turns (F B and the like)."],
   rzp: ['From the end of the EO to the trigger. "whole solution" limits the moves up to the end of the RZP, "per step" only the RZP\'s own moves.'],
   rzpBefore: ['Allow the RZP to start on the other side from the one the EO ended on.'],
@@ -8327,7 +8331,7 @@ const HELP_JA = {
   rzpDuring: 'RZP の中で両側の手を使ってよいことにします。',
   mq: '入力した手が、書いたとおりに続けて含まれる解を出します。R U F では R U F\' や R U2 F は出ません。( ) を付けなければ normal 側と inverse 側の両方を、( ) を付けると inverse 側だけを探します。R U (F) は normal 側の R U と inverse 側の F です。',
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
-  zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
+  zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも。R U2 D2 L と R F2 B2 L のように、中の半回転は DR 軸でも第3軸でもよい）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
   eoDet: "FB型の EO: 対面のQT（F Bなど）で終わるEOの手数の上限を別に設定できます。",
   rzp: 'EO の終わりからトリガーまで。whole solution は RZP の終わりまでの解全体の手数、per step は RZP だけの手数を制限します。',
   rzpBefore: 'EO が終わった側と反対の側から RZP を始めてよいことにします。',
