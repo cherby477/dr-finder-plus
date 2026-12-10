@@ -8279,6 +8279,7 @@ const HELP = {
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   rzpBy: ["Decides NISS before step by the EO. By EO length: only after an EO of at most this many moves. By EO count: only while the scramble has fewer EOs than this within the EO settings (max moves, NISS EO, F B option; for Shiftable EO and EO-0s8d, those steps instead). 'Now' is the count for the scramble in the box."],
   rzpDuring: ['Allow the RZP itself to use both sides.'],
+  cancelN: ['When a line writes more moves than it adds, because moves cancel into it, the count shows both: 8-1 is 8 moves written, 1 cancelled.', "U' L2 D' L B L2 D' L // DR 4b2 2e (8-1/11)"],
   mq: ["Shows the solutions that contain these moves in a row, as written: R U F does not match R U F' or R U2 F. Without ( ) the moves are looked for on both the normal and the inverse side; in ( ) only on the inverse side. R U (F) looks for R U on the normal side and F on the inverse side."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R, R D2 F2 D2 R, R U2 B2 D2 L, R D2 B2 U2 L (and R F2 U2 F2 R ...)\n0c4e: R U2 D2 L, R F2 B2 L\n0c8e: R U2 D2 F2 B2 R, R F2 B2 U2 D2 R"],
@@ -8333,6 +8334,7 @@ const HELP_JA = {
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   rzpBy: "NISS before step を EO で決めます。EO length：EO がこの手数以下のときだけ使います。EO count：EO の設定（手数・NISS EO・F B）の範囲にある EO がこの数より少ないときだけ使います（Shiftable EO・EO-0s8d はそれぞれの数）。Now は入力中のスクランブルでの数です。",
   rzpDuring: 'RZP の中で両側の手を使ってよいことにします。',
+  cancelN: '打ち消しがあって、書いた手数がその行で増えた手数より多いときに、両方を書きます。8-1 は、8手書いて1手打ち消したことを表します。',
   mq: '入力した手が、書いたとおりに続けて含まれる解を出します。R U F では R U F\' や R U2 F は出ません。( ) を付けなければ normal 側と inverse 側の両方を、( ) を付けると inverse 側だけを探します。R U (F) は normal 側の R U と inverse 側の F です。',
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも。R U2 D2 L と R F2 B2 L のように、中の半回転は DR 軸でも第3軸でもよい）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
@@ -8607,10 +8609,11 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 5;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'total', paren:false, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
+                   finLab:'finish', rzpLab:'rzp', drNoE:false, lower:false, cancelN:false, markSp:true,
                    famSub:true, famCF:true, xsStyle:'name', eoAx:false, eoAxA:false,
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
-                   drWord:'sub', drAx:false, rzpOwn:true, comma:true,
+                   drWord:'space', drAx:false, rzpOwn:false, comma:false,
                    net:false, others:true, best2:false, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
@@ -8624,13 +8627,21 @@ const sepOf = f => f.comma === false ? ' ' : ', ';
 // axis after them if f.drAx: DR, 4a1,4e, FB / 4a1,4e / DR, FB
 const DR_LAB = /^((?:slice fix \u2192 )?DR) \((UD|RL|FB)(?:, ([^)]*))?\)$/;
 // a DR-Xs slice fix line is written "slice fix" + the DR label, or the DR label alone
+// f.drWord 'space' writes "DR 4b2 2e" (DR, the subset and its edges, spaces between);
+// f.drNoE leaves the edge count out (DR 4b2)
 function drLabel(lab, f = PREF_DEF){
   const m = DR_LAB.exec(lab);
   if(!m) return null;
-  const w = f.drWord || 'sub', P = [];
+  const w = f.drWord || 'space', P = [];
+  let sub = m[3];
+  if(sub && f.drNoE) sub = sub.split(',')[0];
   if(m[1] !== 'DR' && f.fixName === true) P.push('slice fix');
-  if(w !== 'sub' || !m[3]) P.push('DR');
-  if(w !== 'dr' && m[3]) P.push(m[3]);
+  if(w === 'space'){
+    P.push('DR'); if(sub) P.push(sub.replace(/,/g, ' ')); if(f.drAx) P.push(m[2]);
+    return P.join(' ');
+  }
+  if(w !== 'sub' || !sub) P.push('DR');
+  if(w !== 'dr' && sub) P.push(sub);
   if(f.drAx) P.push(m[2]);
   return P.join(sepOf(f));
 }
@@ -8765,7 +8776,8 @@ function reconParts(q, f = PREF_DEF){
       const cn = coReduce(N), ci = coReduce(I);
       const co = [cn.join(' '), ci.length ? '(' + ci.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
       const dx = [N.join(' '), I.length ? '(' + I.join(' ') + ')' : ''].filter(Boolean).join(' ') || '.';
-      rows = [[co, 'CO', cn.length + ci.length], ['insert', null, null], [dx, rows[k][1], rows[k][2]], ...rows.slice(k + 1)];
+      // (the DR-Xs line writes every move again, so its count gets no "8-3")
+      rows = [[co, 'CO', cn.length + ci.length], ['insert', null, null], [dx, rows[k][1], rows[k][2], true], ...rows.slice(k + 1)];
     }
   }
   // EO-free RZP classes: 0fs / 0fd only when asked
@@ -8795,31 +8807,44 @@ function reconParts(q, f = PREF_DEF){
     }
     rows = out;
   }
+  // an RZP on its own line: its class (DR-4c4e), "RZP", or "RZP 4c4e" (f.rzpLab)
+  if(rzpMode === 'line' && f.rzpLab && f.rzpLab !== 'cls')
+    rows = rows.map(r => {
+      if(!r[1] || !isRzpLab(r[1])) return r;
+      if(/^RZP-Xs/.test(r[1])) return f.rzpLab === 'rzp' ? [r[0], 'RZP-Xs', r[2]] : r;
+      if(f.rzpLab === 'rzp') return [r[0], 'RZP', r[2]];
+      return [r[0], 'RZP ' + r[1].replace(/^(pseudo )?DR-/, '').replace(/^\(DR-/, '('), r[2]];
+    });
   let prev = 0;
   // which side a line was played on: its own moves, or the line before for an empty one
   const invAt = k => { for(let j = k; j >= 0; j--){ const [n, i] = mvSides(rows[j][0]);
       if(n.length || i.length) return i.length > n.length; } return false; };
-  const parts = rows.map(([mv, lab, n], k) => {
+  const parts = rows.map(([mv, lab, n, whole], k) => {
     if(lab == null) return { mv, com: '', stage: 'dr', bare: true };       // "insert"
     const st = n - prev; prev = n;
     const dl = drLabel(lab, f), fl = famLabel(lab, f, invAt(k));
-    const L = dl != null ? dl : fl != null ? fl : eoLabel(lab, f);
-    const cn = f.count === 'total' ? '' + n : f.count === 'step' ? '' + st
-             : f.count === 'both' ? st + '/' + n : '';
+    let L = lab === 'finish' ? (f.finLab || 'finish') : dl != null ? dl : fl != null ? fl : eoLabel(lab, f);
+    L = nmT(L);
+    if(f.lower) L = L.toLowerCase();
+    // a line that writes more moves than it adds (moves cancel into it): "8-1" (f.cancelN)
+    const [wn, wi] = mvSides(String(mv).replace(/,/g, ' ')), wr = wn.length + wi.length;
+    const sc = f.cancelN && !whole && wr > st ? wr + '-' + (wr - st) : '' + st;
+    const cn = f.count === 'total' ? '' + n : f.count === 'step' ? sc
+             : f.count === 'both' ? sc + '/' + n : '';
     const c = cn ? ' ' + (f.paren ? '(' + cn + ')' : cn) : '';
-    return { mv, com: nmT(L) + c, stage: stageOf(lab) };
+    return { mv, com: L + c, stage: stageOf(lab) };
   });
   const w = f.align ? Math.max(...parts.filter(p => !p.bare).map(p => p.mv.length)) : 0;
   for(const p of parts) p.mvP = f.align ? p.mv.padEnd(w) : p.mv;
-  const mark = f.mark || '//';
+  const mark = f.mark || '//', msp = f.markSp === false ? '' : ' ';   // "// EO" or "//EO"
   const full = f.full ? q.lin.join(' ') + (f.fullCount ? ' (' + q.total + ')' : '') : null;
   const scrL = f.scrLine && f.scr ? f.scr.trim() : null;    // the scramble above the recon, if asked
-  return { parts, mark, full, scrL };
+  return { parts, mark, msp, full, scrL };
 }
 // the same recon as plain text, for the clipboard
 function reconText(q, f = PREF_DEF){
-  const { parts, mark, full, scrL } = reconParts(q, f);
-  const out = parts.map(p => p.bare ? p.mv : (p.mvP.trim() ? p.mvP + ' ' : p.mvP) + mark + ' ' + p.com);
+  const { parts, mark, msp, full, scrL } = reconParts(q, f);
+  const out = parts.map(p => p.bare ? p.mv : (p.mvP.trim() ? p.mvP + ' ' : p.mvP) + mark + msp + p.com);
   if(scrL) out.unshift(scrL, '');
   if(full != null) out.push('', full);
   return out.join('\n');
@@ -8872,7 +8897,7 @@ function CubeNet({ fl, col }){
 }
 // copied: which of this card's buttons was just used ('recon' or 'sol'), or null
 function SolCard({ q, onCopy, copied, pref }){
-  const { parts, mark, full, scrL } = reconParts(q, pref);
+  const { parts, mark, msp, full, scrL } = reconParts(q, pref);
   return (
     <div className="sol" onCopy={plainCopy}>
       <div className="sol-top">
@@ -8881,7 +8906,7 @@ function SolCard({ q, onCopy, copied, pref }){
           {parts.map((p, i) => (
             <div key={i} className={'rl' + (i ? ' lk' : '')} style={{ '--c': STAGE_C[p.stage] }}>
               {p.bare ? <span className="rmv">{p.mv}</span>
-                : <><span className="rmv">{p.mvP}</span>{' '}<span className="rmk">{mark}</span>{' '}
+                : <><span className="rmv">{p.mvP}</span>{' '}<span className="rmk">{mark}</span>{msp}
                     <span className="rcm">{p.com}</span></>}
             </div>))}
           {full != null && <><div className="rl blank">{' '}</div>
@@ -9918,10 +9943,6 @@ export default function DRFinderPlus(){
   useEffect(() => { if(!refinKey) return;
     const t = setTimeout(() => go({ fin: { xs: xsRefin, zc: zcRefin, ps: psRefin } }), 700);
     return () => clearTimeout(t); }, [refinKey]);
-  const block = q => q.lines.map(([mv,lab,n])=>mv.padEnd(28)+' // '+lab+' '+n)
-    .concat([(q.finText || q.fin.join(' ')).padEnd(28)+' // finish '+q.total,
-             '',
-             q.lin.join(' ')+'  ('+q.total+')']).join('\n');
   // each route gets its own best, so turning one on never hides another's shortest
   const ROUTES = [
     { id:'edh',  name:'EDH',            on:edh,
@@ -10425,16 +10446,23 @@ export default function DRFinderPlus(){
             <div className="prow"><span>Comment mark</span>
               <input type="text" className="pin" value={pref.mark} maxLength={4}
                      onChange={e=>setPref({ mark: e.target.value })}/></div>
+            <Check on={pref.markSp !== false} onChange={v=>setPref({ markSp: v })}>Space after the mark</Check>
+            <Check on={!!pref.lower} onChange={v=>setPref({ lower: v })}>Lower-case labels</Check>
             <Check on={pref.comma !== false} onChange={v=>setPref({ comma: v })} help="comma">Commas between the parts</Check>
             <div className="prow"><span>Move count</span>
               <Seg small inline value={pref.count} onChange={v=>setPref({ count: v })}
                    options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/></div>
             <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
-              <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check></div>
+              <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check>
+              <div className={pref.count === 'total' ? 'dis' : ''}>
+                <Check on={!!pref.cancelN} onChange={v=>setPref({ cancelN: v })} help="cancelN">Cancellations as 8-1</Check></div></div>
             <div className="prow"><span className="chk-l"><span>Empty step</span><Help k="empty" name="Empty step"/></span>
               <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
                      aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
             <Check on={pref.htrLine} onChange={v=>setPref({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
+            <div className="prow"><span>Last line</span>
+              <Seg small raw value={pref.finLab === 'solved' ? 'solved' : 'finish'} onChange={v=>setPref({ finLab: v })}
+                   options={[['finish','finish'],['solved','solved']]}/></div>
             <Check on={pref.zeroF} onChange={v=>setPref({ zeroF: v })} help="zeroF">EO-free: write 0fs / 0fd</Check>
 
             <h4>EO</h4>
@@ -10447,12 +10475,16 @@ export default function DRFinderPlus(){
             <p className="fam-ex"><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code></p>
             <h4>RZP</h4>
             <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
+            <div className={'prow' + (pref.rzpOwn !== false ? '' : ' dis')}><span>RZP label</span>
+              <Seg small raw value={pref.rzpLab || 'rzp'} onChange={v=>setPref({ rzpLab: v })}
+                   options={[['cls','DR-4c4e'],['rzp','RZP'],['rzpcls','RZP 4c4e']]}/></div>
 
             <h4>DR</h4>
             <div className="prow"><span>Write</span>
-              <Seg small inline value={pref.drWord || 'sub'} onChange={v=>setPref({ drWord: v })}
-                   options={[['dr','DR'],['sub','HTR subset'],['both','both']]}/></div>
+              <Seg small inline value={pref.drWord || 'space'} onChange={v=>setPref({ drWord: v })}
+                   options={[['space','DR 4b2 2e'],['dr','DR'],['sub','HTR subset'],['both','both']]}/></div>
             <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
+            <Check on={!!pref.drNoE} onChange={v=>setPref({ drNoE: v })}>Leave out the edges (DR 4b2)</Check>
             <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
             <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
 
