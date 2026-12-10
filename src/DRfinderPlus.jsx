@@ -8610,7 +8610,7 @@ function Opener({ label, count, onClick, sw }){
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 5;
 const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
-                   finLab:'finish', rzpLab:'rzp', drNoE:false, lower:false, cancelN:false, markSp:true,
+                   finLab:'finish', rzpLab:'rzp', shLab:'xs', drNoE:false, lower:false, cancelN:false, markSp:true,
                    famSub:true, famCF:true, xsStyle:'name', eoAx:false, eoAxA:false,
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
                    drWord:'space', drAx:false, rzpOwn:false, comma:false,
@@ -8680,7 +8680,12 @@ function eoLabel(lab, f = PREF_DEF){
   }
   const m = /^(.*EO[^()]*?) \(([^()]*)\)$/.exec(L);
   if(!m) return L.trim();
-  const base = m[1].trim(), parts = m[2].split(', ');
+  let base = m[1].trim();
+  const parts = m[2].split(', ');
+  // a Shiftable EO (EO-2s2d, the EO moving from one axis to another): written as
+  // EO-2s2d (f.shLab 'xs'), Shiftable EO, or Shiftable EO (EO-2s2d)
+  if(/^EO-\ds\dd$/.test(base) && /\u2192/.test(parts[0]))
+    base = f.shLab === 'name' ? 'Shiftable EO' : f.shLab === 'both' ? 'Shiftable EO (' + base + ')' : base;
   if(!/^(UD|RL|FB)(→(UD|RL|FB))?$/.test(parts[0])) return L.trim();
   if(f.eoAx !== true) return base;
   // eoAxA: "UD-axis".  EO, UD / EO, UD-axis
@@ -10471,6 +10476,9 @@ export default function DRFinderPlus(){
               <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check>
               <p className="fam-ex"><code>{eoLabel('EO (UD)', { ...pref, eoAx: true })}</code></p>
             </div>
+            <div className="prow"><span>Shiftable EO</span>
+              <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setPref({ shLab: v })}
+                   options={[['name','Shiftable EO'],['both','Shiftable EO (EO-XsXd)'],['xs','EO-XsXd']]}/></div>
             <Check on={pref.seoXsYd !== false} onChange={v=>setPref({ seoXsYd: v })}>Slice EO: write the EO-XsYd</Check>
             <p className="fam-ex"><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code></p>
             <h4>RZP</h4>
