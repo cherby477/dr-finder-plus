@@ -4366,15 +4366,33 @@ function stages(nm, im, drAxis, trg, X0, waTrg){
         const offB = (q, upto) => { for(let k = upto; k > 0; k--)
           if(C.MOVE_AMT[q[k - 1]] !== 2 && C.FACE_AXIS[q[k - 1][0]] !== bax) return k; return 0; };
         wp = [offB(nm, cut[0]), offB(im, cut[1])];
-        const sR = stAt(wp[0], wp[1]), k = W.waRZP(side ? S.invert(sR) : sR, drAxis, bax);
-        const ex = WA_RZP_CLS[grp];
-        if(!ex || k.c !== ex[0] || k.e !== ex[1] || k.fs !== ex[2]) continue;
       } else wp = rzpBefore(cut, tax, want);
       if(!wp) continue;
-      const ep = [at(nm, drAxis, cut[0]), at(im, drAxis, cut[1])];
+      // the wrong-axis EO: by default it ends at the last DR-axis quarter turn in front of
+      // the trigger.  When the cube is not in wrong-axis EO there (it can be reached with
+      // the other quarter turns, read on the other side's frame: R B // wrong-axis EO with
+      // the rest on the inverse), the shortest boundary in front of the trigger where it
+      // holds, and still holds where the RZP ends.
+      let ep = [at(nm, drAxis, cut[0]), at(im, drAxis, cut[1])];
+      if(X0 && !waOK(ep)){
+        const qp = (q, upto) => { const o = [0]; for(let k = 1; k <= upto; k++) if(C.MOVE_AMT[q[k - 1]] !== 2) o.push(k); return o; };
+        const cs = [];
+        for(const i of qp(nm, cut[0])) for(const j of qp(im, cut[1])) cs.push([i, j]);
+        cs.sort((u, v) => (u[0] + u[1]) - (v[0] + v[1]));
+        ep = null;
+        for(const c of cs){ if(!waOK(c)) continue;
+          if(!waOK([Math.max(wp[0], c[0]), Math.max(wp[1], c[1])])) continue;
+          ep = c; break; }
+        if(!ep) continue;
+      }
       if(!waOK(ep)) continue;
       // the RZP cannot end before the wrong-axis EO
       wp = [Math.max(wp[0], ep[0]), Math.max(wp[1], ep[1])];
+      if(X0){
+        const sR = stAt(wp[0], wp[1]), k = W.waRZP(side ? S.invert(sR) : sR, drAxis, 3 - drAxis - tax);
+        const ex = WA_RZP_CLS[grp];
+        if(!ex || k.c !== ex[0] || k.e !== ex[1] || k.fs !== ex[2]) continue;
+      }
       waCands.push({ side, len: L, cut, waPos: ep, wa: ep[0] + ep[1], grp, tax,
                      wrzpPos: wp, wrzp: wp[0] + wp[1], cls: want });
       if(!X0) break;
