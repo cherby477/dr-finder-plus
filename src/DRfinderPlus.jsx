@@ -8069,8 +8069,8 @@ const CSS = `
   .opener-sw.off .opener .cnt{color:var(--dim)}
   .pref h3{font-size:.85rem;font-weight:600;margin:1.1rem 0 .5rem;color:var(--txt)}
   .pref h3:first-child{margin-top:0}
-  .nis{display:flex;flex-direction:column;border-top:1px solid var(--line);margin-top:.35rem;padding-top:.35rem}
-  .nis-h{font-size:.74rem;font-weight:600;color:var(--txt);padding:.15rem 0}
+  .nis{display:flex;flex-direction:column}
+  .nis-sec{margin:.7rem 0 .3rem;border-top:1px solid var(--line)}
   .nis-by{padding-left:.9rem;border-left:2px solid var(--line);margin:.05rem 0 .2rem}
   .nis-n{display:inline-flex;align-items:center;gap:.5rem}
   .nis-c{font-family:var(--mono);font-size:.75rem;color:var(--dim);min-width:4.5em}
@@ -8343,14 +8343,21 @@ function useRzp(d = RZP_DEF, trgDef = null){
            plain(){ return { rzpOn: on, rzpStep: step, rzp: max, rzpS: s, rzpNiss: niss, rzpBefore: before,
                              rzpBeforeBy: by, rzpBeforeLen: byLen, rzpBeforeN: byN, trg: trgE }; } };
 }
+// The NISS row of an RZP stage, at a glance: "before, during", "before EO \u2264 3", ...
+const nissSum = (before, by, len, n, during, arm) => {
+  const p = [];
+  if(before) p.push(by === 'len' ? 'before EO \u2264 ' + len : by === 'count' ? 'before < ' + n + ' EOs' : 'before');
+  if(during) p.push('during');
+  if(arm) p.push('ARM + pairs');
+  return p.length ? <span className="cnt-s">{p.join(', ')}</span> : 'off';
+};
 // "max 4 · RZP +1": a way in, at a glance
 const laneSum = (eo, r) => 'max ' + eo + (r.on ? ' \u00b7 RZP ' + (r.step ? '+' + r.s : r.max) : ' \u00b7 no RZP');
-// The NISS settings of an RZP: before step (always, or by the EO), during step, and anything
-// more the route has (the DR one: the ARM + pairs switch).  cnt: the scramble's EO count.
+// The NISS settings of an RZP (in its NISS dialog): before step (always, or by the EO) and
+// during step.  cnt: the scramble's EO count.
 function NissBox({ before, setBefore, by, setBy, len, setLen, n, setN, during, setDuring, cnt, children }){
   return (
     <div className="nis">
-      <div className="nis-h">NISS</div>
       <Check on={before} onChange={setBefore} help="rzpBefore">before step</Check>
       <div className={'nis-by' + (before ? '' : ' dis')}>
         <div className="prow"><span className="chk-l"><span>Decide</span><Help k="rzpBy" name="before step by the EO"/></span>
@@ -8367,7 +8374,7 @@ function NissBox({ before, setBefore, by, setBy, len, setLen, n, setN, during, s
     </div>
   );
 }
-function RzpStage({ r, eoTop, off, onTrg, wMax = 7, sMax = 2, cnt }){
+function RzpStage({ r, eoTop, off, onTrg, onNiss, wMax = 7, sMax = 2 }){
   // switching whole solution <-> per step keeps the same limit where it can
   const toStep = v => {
     if(v === r.step) return;
@@ -8382,8 +8389,7 @@ function RzpStage({ r, eoTop, off, onTrg, wMax = 7, sMax = 2, cnt }){
           ? <Slider label="Moves in step" value={r.s} max={sMax} color="var(--rzp)" plus onChange={r.setS}/>
           : <Slider label="Max moves" value={r.max} max={wMax} color="var(--rzp)" onChange={r.setMax}/>}
         {onTrg && r.trgE && <Opener label="Triggers" count={r.trgE.filter(Boolean).length + '/' + r.trgE.length} onClick={onTrg}/>}
-        <NissBox before={r.before} setBefore={r.setBefore} by={r.by} setBy={r.setBy} len={r.byLen} setLen={r.setByLen}
-                 n={r.byN} setN={r.setByN} during={r.niss} setDuring={r.setNiss} cnt={r.by === 'count' && cnt ? cnt() : null}/>
+        {onNiss && <Opener label="NISS" count={nissSum(r.before, r.by, r.byLen, r.byN, r.niss)} onClick={onNiss}/>}
       </div>
     </Stage>
   );
@@ -8820,7 +8826,7 @@ export default function DRFinderPlus(){
   const TRG_DEF = () => { const i = TRG.indexOf('R U2 F2 R');
     return TRG.map((_,k)=> i<0 ? true : k<=i); };
   const [trg,setTrg]=useState(TRG_DEF);
-  const [openTrg,setOpenTrg]=useState(false);
+  const [openTrg,setOpenTrg]=useState(false), [openNiss,setOpenNiss]=useState(null);
   const [copied,setCopied]=useState(false);
   const [cpKey,setCpKey]=useState(null);   // which solution's Copy was just pressed
   const [subOn,setSubOn]=useState(true);    // HTR subset limits on, or the DR limit alone
@@ -9917,6 +9923,12 @@ export default function DRFinderPlus(){
                   zce: { trg: zcRE.trgE, set: zcRE.setTrg, name: 'DR-0cXe (EO): triggers' },
                   zcs: { trg: zcRS.trgE, set: zcRS.setTrg, name: 'DR-0cXe (Shiftable EO): triggers' } };
   const tD = TRG_T[openTrg] || TRG_T.dr;
+  // the NISS dialog of one RZP lane, with the scramble's count of its first steps
+  const NISS_T = { psn: { r: psRN, name: 'pseudo DR (EO): NISS', o: { kind: 'eo', max: psE.max, niss: psE.niss, pair: psE.pair ? Math.min(5, psE.pairMax) : 0 } },
+                   psz: { r: psRZ, name: 'pseudo DR (EO-0s8d): NISS', o: { kind: 'z', max: psEo0, niss: psNiss0 } },
+                   zce: { r: zcRE, name: 'DR-0cXe (EO): NISS', o: { kind: 'eo', max: zcE.max, niss: zcE.niss, pair: zcE.pair ? Math.min(5, zcE.pairMax) : 0 } },
+                   zcs: { r: zcRS, name: 'DR-0cXe (Shiftable EO): NISS', o: { kind: 'sh', max: zcSh, niss: zcShNiss } } };
+  const nD = NISS_T[openNiss];
   const PS_CLS = ['4c4e', '3c2e', '4c2e', '7c8e'];   // the classes the pseudo DR RZP reads
   // the longest solution shown in Best solutions, the same for every family
   const finStage = f => { const m = pref.maxSolF || PREF_DEF.maxSolF, cur = m.dr || 0;
@@ -9991,13 +10003,7 @@ export default function DRFinderPlus(){
                   ? <Slider label="Moves in step" value={rzpS} max={2} color="var(--rzp)" plus onChange={setRzpS}/>
                   : <Slider label="Max moves" value={rzpMax} max={7} color="var(--rzp)" onChange={setRZP}/>}
                 <Opener label="Triggers" count={trg.filter(Boolean).length+'/'+trg.length} onClick={()=>setOpenTrg('dr')}/>
-                <NissBox before={rzpBefore} setBefore={setRzpBefore} by={rzpBy} setBy={setRzpBy} len={rzpByLen} setLen={setRzpByLen}
-                         n={rzpByN} setN={setRzpByN} during={rzpDuring} setDuring={setRzpDuring}
-                         cnt={rzpBy === 'count' ? cntOf({ kind: 'eo', max: eoMax, niss: nissEO, pair: pairEO ? pairEOMax : 0 }) : null}>
-                  <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
-                  <div className={armSw ? '' : 'dis'}>
-                    <Opener label="Switch rule" count={<span className="cnt-s">{armMode === 'sub7' ? 'sub-7 \u2265 ' + armPct + '%' : armMode === 'custom' ? 'custom' : 'table'}</span>} onClick={()=>setOpenRzpD(true)}/></div>
-                </NissBox>
+                <Opener label="NISS" count={nissSum(rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, armSw)} onClick={()=>setOpenRzpD(true)}/>
               </div>
             </Stage>
           </Branch>
@@ -10099,8 +10105,7 @@ export default function DRFinderPlus(){
               <Check on={zcE.niss} onChange={zcE.setNiss}>NISS EO</Check>
               <Opener label="Details" count={zcE.pair ? <span className="cnt-s">FB {zcE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('zc')}/>
             </Stage>
-            <RzpStage r={zcRE} eoTop={zcE.max} onTrg={()=>setOpenTrg('zce')}
-                      cnt={() => cntOf({ kind: 'eo', max: zcE.max, niss: zcE.niss, pair: zcE.pair ? Math.min(5, zcE.pairMax) : 0 })}/>
+            <RzpStage r={zcRE} eoTop={zcE.max} onTrg={()=>setOpenTrg('zce')} onNiss={()=>setOpenNiss('zce')}/>
           </Branch>
           <Branch name="Shiftable EO" on={zcShOn} setOn={setZcShOn}
                   open={zcOpenS} onOpen={()=>setZcOpenS(v=>!v)}>
@@ -10108,8 +10113,7 @@ export default function DRFinderPlus(){
               <Slider label="Max moves" value={zcSh} max={2} color="var(--eo)" onChange={setZcSh}/>
               <Check on={zcShNiss} onChange={setZcShNiss}>NISS during step</Check>
             </Stage>
-            <RzpStage r={zcRS} eoTop={zcSh} wMax={4} onTrg={()=>setOpenTrg('zcs')}
-                      cnt={() => cntOf({ kind: 'sh', max: zcSh, niss: zcShNiss })}/>
+            <RzpStage r={zcRS} eoTop={zcSh} wMax={4} onTrg={()=>setOpenTrg('zcs')} onNiss={()=>setOpenNiss('zcs')}/>
           </Branch>
           <Stage k="dr" name="DR-0cXe">
             {['0c2e','0c4e','0c8e'].map(g=>(
@@ -10146,8 +10150,7 @@ export default function DRFinderPlus(){
               <Check on={psE.niss} onChange={psE.setNiss}>NISS EO</Check>
               <Opener label="Details" count={psE.pair ? <span className="cnt-s">FB {psE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ps')}/>
             </Stage>
-            <RzpStage r={psRN} eoTop={psE.max} onTrg={()=>setOpenTrg('psn')}
-                      cnt={() => cntOf({ kind: 'eo', max: psE.max, niss: psE.niss, pair: psE.pair ? Math.min(5, psE.pairMax) : 0 })}/>
+            <RzpStage r={psRN} eoTop={psE.max} onTrg={()=>setOpenTrg('psn')} onNiss={()=>setOpenNiss('psn')}/>
           </Branch>
           <Branch name="EO-0s8d" on={psLaneZ} setOn={setPsLaneZ}
                   open={psOpenZ} onOpen={()=>setPsOpenZ(v=>!v)}>
@@ -10155,8 +10158,7 @@ export default function DRFinderPlus(){
               <Slider label="Max moves" value={psEo0} max={2} color="var(--eo)" onChange={setPsEo0}/>
               <Check on={psNiss0} onChange={setPsNiss0}>NISS during step</Check>
             </Stage>
-            <RzpStage r={psRZ} eoTop={psEo0} wMax={4} onTrg={()=>setOpenTrg('psz')}
-                      cnt={() => cntOf({ kind: 'z', max: psEo0, niss: psNiss0 })}/>
+            <RzpStage r={psRZ} eoTop={psEo0} wMax={4} onTrg={()=>setOpenTrg('psz')} onNiss={()=>setOpenNiss('psz')}/>
           </Branch>
           <Stage k="dr" name="pseudo DR">
             <Slider label="Max moves" value={lim.pseudo} max={CAP.pseudo} color="var(--dr)"
@@ -10447,11 +10449,16 @@ export default function DRFinderPlus(){
       <div className="modal-bg" onClick={()=>setOpenRzpD(false)}>
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
-            <span>Switch by ARM + pairs</span>
-            <button type="button" className="ghost" onClick={()=>{ setArmSw(false); setArmMode('sub7'); setArmPct(30); setArmThr({}); }}>Default</button>
+            <span>DR: NISS</span>
+            <button type="button" className="ghost" onClick={()=>{ setRzpBefore(true); setRzpBy('all'); setRzpByLen(3); setRzpByN(50); setRzpDuring(false);
+              setArmSw(false); setArmMode('sub7'); setArmPct(30); setArmThr({}); }}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenRzpD(false)}>&times;</button>
           </div>
           <div className="modal-body">
+            <NissBox before={rzpBefore} setBefore={setRzpBefore} by={rzpBy} setBy={setRzpBy} len={rzpByLen} setLen={setRzpByLen}
+                     n={rzpByN} setN={setRzpByN} during={rzpDuring} setDuring={setRzpDuring}
+                     cnt={rzpBy === 'count' ? cntOf({ kind: 'eo', max: eoMax, niss: nissEO, pair: pairEO ? pairEOMax : 0 }) : null}/>
+            <div className="nis-sec"/>
             <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
             <div className={'prow' + (armSw ? '' : ' dis')}><span>Rule</span>
               <Seg small value={armMode} options={[['sub7','sub-7 rate'],['table','table'],['custom','custom']]}
@@ -10740,6 +10747,23 @@ export default function DRFinderPlus(){
                   <span className="mv">{g.t}</span><span className="k">{g.rzp}</span>
                 </button>))}
             </div>
+          </div>
+        </div>
+      </div>)}
+
+      {nD && (
+      <div className="modal-bg" onClick={()=>setOpenNiss(null)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>{nmT(nD.name)}</span>
+            <button type="button" className="ghost" onClick={()=>{ const r = nD.r; r.setBefore(RZP_DEF.before); r.setBy(RZP_DEF.by);
+              r.setByLen(RZP_DEF.byLen); r.setByN(RZP_DEF.byN); r.setNiss(RZP_DEF.niss); }}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenNiss(null)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <NissBox before={nD.r.before} setBefore={nD.r.setBefore} by={nD.r.by} setBy={nD.r.setBy} len={nD.r.byLen} setLen={nD.r.setByLen}
+                     n={nD.r.byN} setN={nD.r.setByN} during={nD.r.niss} setDuring={nD.r.setNiss}
+                     cnt={nD.r.by === 'count' ? cntOf(nD.o) : null}/>
           </div>
         </div>
       </div>)}
