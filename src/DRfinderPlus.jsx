@@ -8094,6 +8094,19 @@ const CSS = `
   .stg-body .stack{gap:.45rem}
   .sub-set{margin-left:1.1rem}
   .pref h4{margin:1rem 0 .35rem;font-size:.8rem;font-weight:600;color:var(--mut)}
+  /* Settings: each group of settings in its own panel */
+  .psec{border:1px solid var(--line);border-radius:10px;padding:.55rem .8rem .6rem;margin:0 0 .75rem;background:var(--sunk)}
+  .pref .psec > h4{margin:0 0 .35rem;font-size:.78rem;color:var(--txt)}
+  .psec-b{display:flex;flex-direction:column;gap:.15rem}
+  .psec .fam-ex{margin:.35rem 0 0;line-height:1.7}
+  .psec .seg:not(.inline){margin:.15rem 0 .2rem}
+  .prow.col{flex-direction:column;align-items:stretch;gap:.3rem}
+  .prow.col .seg{flex-wrap:wrap}
+  /* the recon preview stays in view above the Recon settings */
+  .prev-wrap{position:sticky;top:-1rem;z-index:2;margin:-1rem -1rem .8rem;padding:.7rem 1rem .75rem;
+    background:var(--panel);border-bottom:1px solid var(--line)}
+  .prev-t{display:block;font-size:.72rem;color:var(--mut);margin-bottom:.3rem}
+  .modal-body .prev-wrap pre.prev{margin:0;max-height:9.5rem;overflow:auto;font-size:.8rem}
   .fmt-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;margin:.3rem 0 .6rem}
   .fmt{padding:.45rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--sunk);
     color:var(--mut);text-align:left}
@@ -8618,6 +8631,22 @@ const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo 
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
                    maxSolF:{ dr:24, xs:24, ps:24, zc:24 } };
+// The Settings pages (home: one button each) and the settings each page's Default resets
+const PREF_PAGES = [['Names', 'Other names for DR-Xs, pseudo DR, Slice EO and misoriented Slice EO'],
+                    ['Recon', 'How the recon is written: comments, move counts, lines, labels, layout'],
+                    ['Display', 'Theme and sizes, Best solutions, (?) notes, cube net'],
+                    ['Search', 'Step limits +1']];
+const PREF_KEYS = {
+  Names: ['nameXs', 'namePs', 'seoName', 'misName'],
+  Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpLab', 'htrLine',
+          'finLab', 'eoAx', 'eoAxA', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
+          'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
+  Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'helpOn', 'helpLang', 'net', 'faceCol'],
+  Search: ['limPlus'] };
+// a group of settings on a Settings page
+const PSec = ({ title, children }) => (
+  <section className="psec"><h4>{title}</h4><div className="psec-b">{children}</div></section>
+);
 // A recon as written by the settings: one entry per stage line and the finish, with the
 // moves padded when the comments are lined up, then the whole solution if asked for.
 // The separator between the parts of a comment ("DR, 4a1,4e, FB"): a comma, or a space
@@ -10417,152 +10446,166 @@ export default function DRFinderPlus(){
             {prefPage != null
               ? <span className="pref-crumb"><button type="button" className="ghost pref-back" onClick={()=>setPrefPage(null)}>&lsaquo; Settings</button>{prefPage}</span>
               : <span>Settings</span>}
-            <button type="button" className="ghost" onClick={()=>setPref({ ...PREF_DEF })}>Default</button>
+            <button type="button" className="ghost" onClick={()=>setPref(prefPage && PREF_KEYS[prefPage]
+              ? Object.fromEntries(PREF_KEYS[prefPage].map(k => [k, PREF_DEF[k]])) : { ...PREF_DEF })}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenPref(false)}>&times;</button>
           </div>
           <div className="modal-body pref">
             {prefPage == null && (<div className="pref-home">
-              <button type="button" className="pref-go" onClick={()=>setPrefPage('Names')}>
-                <span className="pg-n">Names</span><span className="pg-d">Other names for DR-Xs, pseudo DR, Slice EO and misoriented Slice EO</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
-              <button type="button" className="pref-go" onClick={()=>setPrefPage('Recon')}>
-                <span className="pg-n">Recon</span><span className="pg-d">How the recon is written: commas, counts, labels, RZP, layout</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
-              <button type="button" className="pref-go" onClick={()=>setPrefPage('Display')}>
-                <span className="pg-n">Display</span><span className="pg-d">(?) notes, theme, text and object size, columns, cube net and colours</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
-              <button type="button" className="pref-go" onClick={()=>setPrefPage('Search')}>
-                <span className="pg-n">Search</span><span className="pg-d">Step limits +1</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>
+              {PREF_PAGES.map(([k, d]) => (
+                <button type="button" key={k} className="pref-go" onClick={()=>setPrefPage(k)}>
+                  <span className="pg-n">{k}</span><span className="pg-d">{nmT(d)}</span><span className="pg-c" aria-hidden="true">&rsaquo;</span></button>))}
             </div>)}
             {prefPage === 'Names' && (<>
-            <div className="prow"><span>DR-Xs</span>
-              <Seg small raw value={NAMES.xs} onChange={v=>setPref({ nameXs: v })}
-                   options={NAME_OPTS.xs.map(n => [n, n])}/></div>
-            <div className="prow"><span>pseudo DR</span>
-              <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
-                   options={NAME_OPTS.ps.map(n => [n, n])}/></div>
-            <div className="prow"><span>Slice EO</span>
-              <Seg small inline value={pref.seoName} onChange={v=>setPref({ seoName: v })}
-                   options={[['Slice EO','Slice EO'],['sEO','sEO']]}/></div>
-            <div className="prow"><span>misoriented Slice EO</span>
-              <Seg small inline value={pref.misName} onChange={v=>setPref({ misName: v })}
-                   options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
-                             ['mis-sEO','mis-sEO']]}/></div>
+            <PSec title="Families">
+              <div className="prow col"><span>DR-Xs</span>
+                <Seg small raw value={NAMES.xs} onChange={v=>setPref({ nameXs: v })}
+                     options={NAME_OPTS.xs.map(n => [n, n])}/></div>
+              <div className="prow col"><span>pseudo DR</span>
+                <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
+                     options={NAME_OPTS.ps.map(n => [n, n])}/></div>
+            </PSec>
+            <PSec title="Slice EO">
+              <div className="prow col"><span>Slice EO</span>
+                <Seg small raw value={pref.seoName} onChange={v=>setPref({ seoName: v })}
+                     options={[['Slice EO','Slice EO'],['sEO','sEO']]}/></div>
+              <div className="prow col"><span>misoriented Slice EO</span>
+                <Seg small raw value={pref.misName} onChange={v=>setPref({ misName: v })}
+                     options={[['misoriented Slice EO','misoriented Slice EO'],['misoriented sEO','misoriented sEO'],
+                               ['mis-sEO','mis-sEO']]}/></div>
+            </PSec>
             </>)}
             {prefPage === 'Recon' && (<>
-            <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
-            <div className="prow"><span>Comment mark</span>
-              <input type="text" className="pin" value={pref.mark} maxLength={4}
-                     onChange={e=>setPref({ mark: e.target.value })}/></div>
-            <Check on={pref.markSp !== false} onChange={v=>setPref({ markSp: v })}>Space after the mark</Check>
-            <Check on={!!pref.lower} onChange={v=>setPref({ lower: v })}>Lower-case labels</Check>
-            <Check on={pref.comma !== false} onChange={v=>setPref({ comma: v })} help="comma">Commas between the parts</Check>
-            <div className="prow"><span>Move count</span>
-              <Seg small inline value={pref.count} onChange={v=>setPref({ count: v })}
-                   options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/></div>
-            <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
-              <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check>
-              <div className={pref.count === 'total' ? 'dis' : ''}>
-                <Check on={!!pref.cancelN} onChange={v=>setPref({ cancelN: v })} help="cancelN">Cancellations as 8-1</Check></div></div>
-            <div className="prow"><span className="chk-l"><span>Empty step</span><Help k="empty" name="Empty step"/></span>
-              <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
-                     aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
-            <Check on={pref.htrLine} onChange={v=>setPref({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
-            <div className="prow"><span>Last line</span>
-              <Seg small raw value={pref.finLab === 'solved' ? 'solved' : 'finish'} onChange={v=>setPref({ finLab: v })}
-                   options={[['finish','finish'],['solved','solved']]}/></div>
-            <Check on={pref.zeroF} onChange={v=>setPref({ zeroF: v })} help="zeroF">EO-free: write 0fs / 0fd</Check>
-
-            <h4>EO</h4>
-            <Check on={pref.eoAx === true} onChange={v=>setPref({ eoAx: v })}>Write the EO axis</Check>
-            <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
-              <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check>
-              <p className="fam-ex"><code>{eoLabel('EO (UD)', { ...pref, eoAx: true })}</code></p>
-            </div>
-            <div className="prow"><span>Shiftable EO</span>
-              <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setPref({ shLab: v })}
-                   options={[['name','Shiftable EO'],['both','Shiftable EO (EO-XsXd)'],['xs','EO-XsXd']]}/></div>
-            <Check on={pref.seoXsYd !== false} onChange={v=>setPref({ seoXsYd: v })}>Slice EO: write the EO-XsYd</Check>
-            <p className="fam-ex"><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code></p>
-            <h4>RZP</h4>
-            <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
-            <div className={'prow' + (pref.rzpOwn !== false ? '' : ' dis')}><span>RZP label</span>
-              <Seg small raw value={pref.rzpLab || 'rzp'} onChange={v=>setPref({ rzpLab: v })}
-                   options={[['cls','DR-4c4e'],['rzp','RZP'],['rzpcls','RZP 4c4e']]}/></div>
-
-            <h4>DR</h4>
-            <div className="prow"><span>Write</span>
-              <Seg small inline value={pref.drWord || 'space'} onChange={v=>setPref({ drWord: v })}
-                   options={[['space','DR 4b2 2e'],['dr','DR'],['sub','HTR subset'],['both','both']]}/></div>
-            <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
-            <Check on={!!pref.drNoE} onChange={v=>setPref({ drNoE: v })}>Leave out the edges (DR 4b2)</Check>
-            <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
-            <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
-
-            <h4>{nmT('DR-Xs / pseudo DR / DR-0cXe')}</h4>
-            <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
-            <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
-            <div className={'prow' + (pref.famSub === false ? ' dis' : '')}><span>{nmT('DR-Xs')}</span>
-              <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setPref({ xsStyle: v })}
-                   options={[['name','DR-1s' + sepOf(pref) + '4b2'],['short','4b2-1s']]}/></div>
-            <p className="fam-ex"><code>{famLabel('DR-1s (FB, 4b2, layer UD)', pref)}</code><br/>
-              <code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
-
-            <h4>Layout</h4>
-            <Check on={pref.align} onChange={v=>setPref({ align: v })}>Line up the comments</Check>
-            <Check on={pref.full} onChange={v=>setPref({ full: v })}>Add the whole solution</Check>
-            <div className={'sub-set' + (pref.full ? '' : ' dis')}>
-              <Check on={pref.fullCount} onChange={v=>setPref({ fullCount: v })}>with its move count</Check></div>
+            {/* the recon as the settings write it, kept in view while they change */}
+            <div className="prev-wrap"><span className="prev-t">Preview</span>
             <pre className="prev">{reconText(
               (groups.find(g => g.all.length) || {}).opt?.[0] || psRoute || xs.opt[0] || {
                 lines: [["U (B' R U')", 'EO (UD)', 4], ["B'", 'DR-4c4e', 5], ["(D2 L D2 B2 L' F)", 'DR (RL, 4b2,2e)', 11]],
                 finText: "(L) R' D2 L' U2 F2 R F2 D2 B2 R2", htrText: "(L) R' D2 L' U2 F2 R", restText: "F2 D2 B2 R2",
                 htrMoves: 7, fin: [], total: 22,
-                lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre>
+                lin: "U B' R' D2 L' U2 F2 R F2 D2 B2 R2 L' F' L B2 D2 L' D2 U R' B".split(' ') }, { ...prefR, scr: resScr || scr || "R' U' F ... R' U' F" })}</pre></div>
 
+            <PSec title="Comments">
+              <div className="prow"><span>Comment mark</span>
+                <input type="text" className="pin" value={pref.mark} maxLength={4} aria-label="Comment mark"
+                       onChange={e=>setPref({ mark: e.target.value })}/></div>
+              <Check on={pref.markSp !== false} onChange={v=>setPref({ markSp: v })}>Space after the mark</Check>
+              <Check on={pref.comma !== false} onChange={v=>setPref({ comma: v })} help="comma">Commas between the parts</Check>
+              <Check on={!!pref.lower} onChange={v=>setPref({ lower: v })}>Lower-case labels</Check>
+            </PSec>
+
+            <PSec title="Move count">
+              <Seg small value={pref.count} onChange={v=>setPref({ count: v })}
+                   options={[['total','total'],['step','step'],['both','step/total'],['none','off']]}/>
+              <div className={'sub-set' + (pref.count === 'none' ? ' dis' : '')}>
+                <Check on={pref.paren} onChange={v=>setPref({ paren: v })}>Count in ( )</Check>
+                <div className={pref.count === 'total' ? 'dis' : ''}>
+                  <Check on={!!pref.cancelN} onChange={v=>setPref({ cancelN: v })} help="cancelN">Cancellations as 8-1</Check></div></div>
+            </PSec>
+
+            <PSec title="Lines">
+              <div className="prow"><span className="chk-l"><span>Empty step</span><Help k="empty" name="Empty step"/></span>
+                <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
+                       aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
+              <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
+              <div className={'sub-set prow' + (pref.rzpOwn !== false ? '' : ' dis')}><span>Named</span>
+                <Seg small raw inline value={pref.rzpLab || 'rzp'} onChange={v=>setPref({ rzpLab: v })}
+                     options={[['cls','DR-4c4e'],['rzp','RZP'],['rzpcls','RZP 4c4e']]}/></div>
+              <Check on={pref.htrLine} onChange={v=>setPref({ htrLine: v })} help="htrLine">Split the finish at HTR</Check>
+              <div className="prow"><span>Last line</span>
+                <Seg small raw inline value={pref.finLab === 'solved' ? 'solved' : 'finish'} onChange={v=>setPref({ finLab: v })}
+                     options={[['finish','finish'],['solved','solved']]}/></div>
+            </PSec>
+
+            <PSec title="EO lines">
+              <Check on={pref.eoAx === true} onChange={v=>setPref({ eoAx: v })}>Write the EO axis</Check>
+              <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
+                <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check></div>
+              <Check on={pref.seoXsYd !== false} onChange={v=>setPref({ seoXsYd: v })}>Slice EO: write the EO-XsYd</Check>
+              <div className="prow col"><span>Shiftable EO</span>
+                <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setPref({ shLab: v })}
+                     options={[['xs','EO-XsXd'],['name','Shiftable EO'],['both','Shiftable EO (EO-XsXd)']]}/></div>
+              <Check on={pref.zeroF} onChange={v=>setPref({ zeroF: v })} help="zeroF">EO-free: write 0fs / 0fd</Check>
+              <p className="fam-ex"><code>{eoLabel('EO (UD)', pref)}</code><br/><code>{eoLabel('sEO 0s4d (FB, E-slice)', pref)}</code><br/><code>{eoLabel('EO-2s2d (RL\u2192FB)', pref)}</code></p>
+            </PSec>
+
+            <PSec title="DR lines">
+              <Seg small value={pref.drWord || 'space'} onChange={v=>setPref({ drWord: v })}
+                   options={[['space','DR 4b2 2e'],['dr','DR'],['sub','HTR subset'],['both','both']]}/>
+              <Check on={!!pref.drAx} onChange={v=>setPref({ drAx: v })}>Write the DR axis</Check>
+              <Check on={!!pref.drNoE} onChange={v=>setPref({ drNoE: v })}>Leave out the edges</Check>
+              <Check on={pref.fixName === true} onChange={v=>setPref({ fixName: v })} help="fixName">DR-Xs: write "slice fix"</Check>
+              <p className="fam-ex"><code>{drLabel('DR (FB, 4a1,4e)', pref)}</code></p>
+            </PSec>
+
+            <PSec title={nmT('DR-Xs, pseudo DR and DR-0cXe lines')}>
+              <Check on={pref.famSub !== false} onChange={v=>setPref({ famSub: v })}>Write the HTR subset</Check>
+              <Check on={pref.famCF !== false} onChange={v=>setPref({ famCF: v })} help="cf">Write the color and face</Check>
+              <div className={'prow' + (pref.famSub === false ? ' dis' : '')}><span>{nmT('DR-Xs')}</span>
+                <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setPref({ xsStyle: v })}
+                     options={[['name','DR-1s' + sepOf(pref) + '4b2'],['short','4b2-1s']]}/></div>
+              <p className="fam-ex"><code>{famLabel('DR-1s (FB, 4b2, layer UD)', pref)}</code><br/>
+                <code>{famLabel('pseudo DR (FB, 4b2, layer UD)', pref)}</code></p>
+            </PSec>
+
+            <PSec title="Layout">
+              <Check on={!!pref.scrLine} onChange={v=>setPref({ scrLine: v })}>Add the scramble</Check>
+              <Check on={pref.align} onChange={v=>setPref({ align: v })}>Line up the comments</Check>
+              <Check on={pref.full} onChange={v=>setPref({ full: v })}>Add the whole solution</Check>
+              <div className={'sub-set' + (pref.full ? '' : ' dis')}>
+                <Check on={pref.fullCount} onChange={v=>setPref({ fullCount: v })}>with its move count</Check></div>
+            </PSec>
             </>)}
             {prefPage === 'Display' && (<>
-            <Check on={pref.helpOn !== false} onChange={v=>setPref({ helpOn: v })}>Show (?) notes</Check>
-            <div className={'prow' + (pref.helpOn !== false ? '' : ' dis')}><span>(?) language</span>
-              <Seg small raw value={pref.helpLang === 'ja' ? 'ja' : 'en'} onChange={v=>setPref({ helpLang: v })}
-                   options={[['en','English'],['ja','日本語']]}/></div>
-            <div className="prow"><span>Theme</span>
-              <Seg small inline value={pref.theme} onChange={v=>setPref({ theme: v })}
-                   options={[['dark','dark'],['light','light']]}/></div>
-            <div className="prow"><span>Text size</span>
-              <Seg small inline value={pref.size} onChange={v=>setPref({ size: v })}
-                   options={[['s','small'],['m','normal'],['l','large']]}/></div>
-            <div className="prow"><span>Object size</span>
-              <span className="zrow">
-                <input type="range" min={70} max={150} step={1} aria-label="Object size"
-                       value={Math.round((pref.zoom || 1) * 100)}
-                       onChange={e=>setPref({ zoom: +e.target.value / 100 })}/>
-                <span className="zval">{Math.round((pref.zoom || 1) * 100)}%</span>
-                <button type="button" className="ghost" onClick={()=>setPref({ zoom: 1 })}>Default</button>
-              </span></div>
-            <div className="prow"><span>Layout</span>
-              <Seg small inline value={pref.layout} onChange={v=>setPref({ layout: v })}
-                   options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
-
-            <h4>Best solutions</h4>
-            <Check on={pref.others !== false} onChange={v=>setPref({ others: v })} help="others">Show the other solutions</Check>
-            <Check on={!!pref.best2} onChange={v=>setPref({ best2: v })} help="best2">Two columns on wide screens</Check>
-
-            <h4>Cube</h4>
-            <Check on={!!pref.net} onChange={v=>setPref({ net: v })}>Show the cube net</Check>
-            <div className="prow"><span>Colours</span>
-              <button type="button" className="ghost" onClick={()=>setPref({ faceCol: { ...PREF_DEF.faceCol } })}>Default</button></div>
-            {'UFRLBD'.split('').map(fc => {
-              const cur = (pref.faceCol || PREF_DEF.faceCol)[fc];
-              return (<div className="prow" key={fc}><span>{fc}</span>
-                <span className="swr" role="radiogroup" aria-label={fc + ' face colour'}>
-                  {Object.keys(CUBE_COL).map(c => (
-                    <button type="button" key={c} role="radio" aria-checked={cur === c} aria-label={c}
-                            title={c} className={'sw-c' + (cur === c ? ' on' : '')} style={{ '--sc': CUBE_COL[c] }}
-                            onClick={()=>setPref({ faceCol: { ...(pref.faceCol || PREF_DEF.faceCol), [fc]: c } })}/>))}
-                </span></div>); })}
-            <div className="net-prev"><CubeNet fl={A ? A.facelets('') : null} col={pref.faceCol}/></div>
-
+            <PSec title="Appearance">
+              <div className="prow"><span>Theme</span>
+                <Seg small inline value={pref.theme} onChange={v=>setPref({ theme: v })}
+                     options={[['dark','dark'],['light','light']]}/></div>
+              <div className="prow"><span>Text size</span>
+                <Seg small inline value={pref.size} onChange={v=>setPref({ size: v })}
+                     options={[['s','small'],['m','normal'],['l','large']]}/></div>
+              <div className="prow"><span>Object size</span>
+                <span className="zrow">
+                  <input type="range" min={70} max={150} step={1} aria-label="Object size"
+                         value={Math.round((pref.zoom || 1) * 100)}
+                         onChange={e=>setPref({ zoom: +e.target.value / 100 })}/>
+                  <span className="zval">{Math.round((pref.zoom || 1) * 100)}%</span>
+                  <button type="button" className="ghost" onClick={()=>setPref({ zoom: 1 })}>Default</button>
+                </span></div>
+              <div className="prow"><span>Layout</span>
+                <Seg small inline value={pref.layout} onChange={v=>setPref({ layout: v })}
+                     options={[['auto','auto'],['side','side by side'],['stack','one column']]}/></div>
+            </PSec>
+            <PSec title="Best solutions">
+              <Check on={pref.others !== false} onChange={v=>setPref({ others: v })} help="others">Show the other solutions</Check>
+              <Check on={!!pref.best2} onChange={v=>setPref({ best2: v })} help="best2">Two columns on wide screens</Check>
+            </PSec>
+            <PSec title="(?) notes">
+              <Check on={pref.helpOn !== false} onChange={v=>setPref({ helpOn: v })}>Show (?) notes</Check>
+              <div className={'prow' + (pref.helpOn !== false ? '' : ' dis')}><span>Language</span>
+                <Seg small raw inline value={pref.helpLang === 'ja' ? 'ja' : 'en'} onChange={v=>setPref({ helpLang: v })}
+                     options={[['en','English'],['ja','日本語']]}/></div>
+            </PSec>
+            <PSec title="Cube net">
+              <Check on={!!pref.net} onChange={v=>setPref({ net: v })}>Show the cube net</Check>
+              <div className="prow"><span>Colours</span>
+                <button type="button" className="ghost" onClick={()=>setPref({ faceCol: { ...PREF_DEF.faceCol } })}>Default</button></div>
+              {'UFRLBD'.split('').map(fc => {
+                const cur = (pref.faceCol || PREF_DEF.faceCol)[fc];
+                return (<div className="prow" key={fc}><span>{fc}</span>
+                  <span className="swr" role="radiogroup" aria-label={fc + ' face colour'}>
+                    {Object.keys(CUBE_COL).map(c => (
+                      <button type="button" key={c} role="radio" aria-checked={cur === c} aria-label={c}
+                              title={c} className={'sw-c' + (cur === c ? ' on' : '')} style={{ '--sc': CUBE_COL[c] }}
+                              onClick={()=>setPref({ faceCol: { ...(pref.faceCol || PREF_DEF.faceCol), [fc]: c } })}/>))}
+                  </span></div>); })}
+              <div className="net-prev"><CubeNet fl={A ? A.facelets('') : null} col={pref.faceCol}/></div>
+            </PSec>
             </>)}
             {prefPage === 'Search' && (<>
-            <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })} help="limPlus">One more move on every step limit</Check>
+            <PSec title="Step limits">
+              <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })} help="limPlus">One more move on every step limit</Check>
+            </PSec>
             </>)}
           </div>
         </div>
