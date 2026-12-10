@@ -19,7 +19,7 @@ L U2 F2 L' B2 D2 L // HTR 18
 U2 R2 B2 // finish 21
 ```
 
-3. All results lists every state found. Click a row to compute the optimal finish from it. You can sort the list (moves, axis, side, HTR subset) and filter it by moves, by move count, by HTR subset (with or without the bad-edge count), by the kind of EO it starts from, and by RZP. Copy CSV / Download CSV export the rows shown.
+3. All results lists every state found. Click a row to compute the optimal finish from it. The move search shows the rows that contain the moves in a row exactly as typed (R U F does not match R U F'): without ( ) on either side, in ( ) on the inverse side only. You can sort the list (moves, axis, side, HTR subset) and filter it by moves, by move count, by HTR subset (with or without the bad-edge count), by the kind of EO it starts from, and by RZP. Copy CSV / Download CSV export the rows shown.
 4. Copy recon copies the step lines; Copy solution copies the one-line solution.
 
 ## Routes

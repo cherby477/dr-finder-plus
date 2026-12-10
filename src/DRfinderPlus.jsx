@@ -8158,6 +8158,7 @@ const HELP = {
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   rzpBy: ["Decides NISS before step by the EO. By EO length: only after an EO of at most this many moves. By EO count: only while the scramble has fewer EOs than this within the EO settings (max moves, NISS EO, F B option; for Shiftable EO and EO-0s8d, those steps instead). 'Now' is the count for the scramble in the box."],
   rzpDuring: ['Allow the RZP itself to use both sides.'],
+  mq: ["Shows the solutions that contain these moves in a row, as written: R U F does not match R U F' or R U2 F. Without ( ) the moves are looked for on both the normal and the inverse side; in ( ) only on the inverse side. R U (F) looks for R U on the normal side and F on the inverse side."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R\n0c4e: R U2 D2 L\n0c8e: R U2 D2 F2 B2 R"],
   eoDet: ["FB-type EO: set a separate move limit for EOs that end with opposite quarter turns (F B and the like)."],
@@ -8211,6 +8212,7 @@ const HELP_JA = {
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   rzpBy: "NISS before step を EO で決めます。EO length：EO がこの手数以下のときだけ使います。EO count：EO の設定（手数・NISS EO・F B）の範囲にある EO がこの数より少ないときだけ使います（Shiftable EO・EO-0s8d はそれぞれの数）。Now は入力中のスクランブルでの数です。",
   rzpDuring: 'RZP の中で両側の手を使ってよいことにします。',
+  mq: '入力した手が、書いたとおりに続けて含まれる解を出します。R U F では R U F\' や R U2 F は出ません。( ) を付けなければ normal 側と inverse 側の両方を、( ) を付けると inverse 側だけを探します。R U (F) は normal 側の R U と inverse 側の F です。',
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
   eoDet: "FB型の EO: 対面のQT（F Bなど）で終わるEOの手数の上限を別に設定できます。",
@@ -9587,19 +9589,30 @@ export default function DRFinderPlus(){
   // the first step a picked row's recon is written from
   const fromOfRow = x => { if(fromNow !== 'all') return fromNow;
     const ks = rzpNow ? kindsAt(x) : null; return ks && ks.size ? [...ks][0] : 'all'; };
-  const movesOf = s => String(s).split('//')[0].replace(/[’‘`´]/g, "'")
-    .replace(/[()\[\],]/g, ' ').trim().split(/\s+/).filter(Boolean);
-  const matchMoves = (sol, q) => {
-    const want = movesOf(q);
-    if(!want.length) return true;
-    const have = movesOf(sol);
-    for(let i = 0; i + want.length <= have.length; i++)
-      if(want.every((w, j) => {
-        const h = have[i + j];
-        if(/['2]$/.test(w)) return h === w;
-        return h.replace(/['2]$/, '') === w;
-      })) return true;
+  // The move search.  Moves are matched as written: R is R only (not R' or R2).  Without
+  // ( ) the moves are looked for on either side, each side on its own; moves in ( ) are
+  // looked for on the inverse side only, and then the moves outside ( ) on the normal side.
+  const qMoves = t => (String(t).match(/[UDRLFB][2'’‘`´]*/gi) || []).map(m =>
+    m[0].toUpperCase() + (m.includes('2') ? '2' : /['’‘`´]/.test(m) ? "'" : ''));
+  const parseQ = q => {
+    const t = String(q).split('//')[0], runs = [];
+    const re = /\(([^()]*)\)?|([^()]+)/g; let m;
+    while((m = re.exec(t))){
+      const inv = m[0][0] === '(', mv = qMoves(inv ? m[1] : m[2]);
+      if(mv.length) runs.push({ inv, mv });
+    }
+    return runs;
+  };
+  const hasRun = (seq, mv) => {
+    for(let i = 0; i + mv.length <= seq.length; i++)
+      if(mv.every((w, j) => seq[i + j] === w)) return true;
     return false;
+  };
+  const mqRuns = parseQ(mq);
+  const matchMoves = (x, runs) => {
+    if(!runs.length) return true;
+    if(!runs.some(r => r.inv)) return runs.every(r => hasRun(x.nm, r.mv) || hasRun(x.im, r.mv));
+    return runs.every(r => hasRun(r.inv ? x.im : x.nm, r.mv));
   };
   const famOf = g => g === 'DR' ? 'dr' : /^fe/.test(g) ? 'xs' : g === 'pseudo' ? 'ps' : 'zc';
   // a family row's label: "DR-1s (RL, 4a3, layer UD)" - the corner colour, the subset and
@@ -9645,7 +9658,7 @@ export default function DRFinderPlus(){
   // called as a function, not as <List/>: a component made anew on every render would be
   // mounted afresh each time, and the search box would lose its focus after every letter
   const List = ({goals,name}) => {
-    const rows = listOf(goals, true).filter(x => matchMoves(A.fmt(x), mq) && fromOK(x));
+    const rows = listOf(goals, true).filter(x => matchMoves(x, mqRuns) && fromOK(x));
     const every = listOf(goals, true, true);
     const lens = [...new Set(every.map(x=>x.len))];
     const subs = [...new Set(every.map(x=>x.subset).filter(Boolean))];
@@ -9666,6 +9679,7 @@ export default function DRFinderPlus(){
           <input type="text" value={mq} onChange={e=>setMq(e.target.value)} spellCheck={false}
                  aria-label="Search by moves" placeholder="R' U' F"/>
           {mq && <button type="button" onClick={()=>setMq('')} aria-label="Clear search">Clear</button>}
+          <Help k="mq" name="Search by moves"/>
         </div>
         <div className="list-hd">
           <p className="stat">{rows.length} results{mq ? ' for "' + mq + '"' : ''}</p>
