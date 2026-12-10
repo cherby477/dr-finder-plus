@@ -4742,7 +4742,7 @@ function describe(nm, im, drAxis, lim, htr, X0){
     kind: r.kind, eoAxis: AX[r.eoAxis], nm: NM, im: IM,
     lines: r.eoFree
       ? [
-          [seg([0,0], r.eoPos), 'EO-' + r.eomLab, r.eo],
+          [seg([0,0], r.eoPos), 'EO-' + r.eomLab + (r.eomAx >= 0 ? ' (' + AX[r.eomAx] + ')' : ''), r.eo],
           [seg(r.eoPos, midPos), 'DR-' + efFull(r.eoFree.rzp), r.mid],
           [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
         ]
@@ -8109,10 +8109,6 @@ const CSS = `
   .prev-t{font-size:.72rem;color:var(--mut)}
   .prev-hd .seg{flex-wrap:wrap}
   .prev-hd .seg button{padding:.25rem .45rem;font-size:.74rem}
-  .prev .pl{display:block;margin:0 -.35rem;padding:0 .35rem;border-radius:4px}
-  .prev .pl.chg{animation:plflash 1.6s ease-out}
-  @keyframes plflash{0%,25%{background:color-mix(in srgb, var(--rzp) 34%, transparent)}100%{background:transparent}}
-  @media (prefers-reduced-motion: reduce){ .prev .pl.chg{animation:none;background:color-mix(in srgb, var(--rzp) 22%, transparent)} }
   .modal-body .prev-wrap pre.prev{margin:0;max-height:11rem;overflow:auto;font-size:.8rem;white-space:pre}
   .fmt-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;margin:.3rem 0 .6rem}
   .fmt{padding:.45rem .6rem;border:1px solid var(--line);border-radius:7px;background:var(--sunk);
@@ -8631,7 +8627,8 @@ function Opener({ label, count, onClick, sw }){
 const PREF_VER = 5;
 const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    finLab:'finish', rzpLab:'rzp', shLab:'xs', drNoE:false, lower:false, cancelN:false, markSp:true,
-                   famSub:true, famCF:true, xsStyle:'name', eoAx:false, eoAxA:false,
+                   famSub:true, famCF:true, xsStyle:'name',
+                   axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
                    drWord:'space', drAx:false, rzpOwn:false, comma:false,
                    net:false, others:true, best2:false, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
@@ -8646,7 +8643,7 @@ const PREF_PAGES = [['Names', 'Other names for DR-Xs, pseudo DR, Slice EO and mi
 const PREF_KEYS = {
   Names: ['nameXs', 'namePs', 'seoName', 'misName'],
   Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpLab', 'htrLine',
-          'finLab', 'eoAx', 'eoAxA', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
+          'finLab', 'axEO', 'axWA', 'ax08', 'axSEO', 'axSH', 'axEOM', 'seoSlice', 'shAxW', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
   Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'helpOn', 'helpLang', 'net', 'faceCol'],
   Search: ['limPlus'] };
@@ -8657,16 +8654,18 @@ const PREF_KEYS = {
 const RECON_SAMPLES = [
   ['edh', 'EO', { lines: [["U (B' R U')", 'EO (UD)', 4], ["B'", 'DR-4c4e', 5], ["(D2 L D2 B2 L' F)", 'DR (RL, 4b2,2e)', 11]],
     htrText: "(L) R' D2 L' U2 F2 R", restText: 'F2 D2 B2 R2', htrMoves: 7, total: 22 }],
+  ['wa', 'wrong-axis', { lines: [['R B', 'wrong-axis EO (UD)', 2], ['.', 'DR-4c4e 0fs', 2], ["(L2 B2 R2 F' D2 B' U2 L)", 'DR (UD, 2c4,2e)', 10]],
+    htrText: "(U') U2 F2 U' F2 U' F2 R2 U", restText: 'F2 U2 L2', htrMoves: 9, total: 22 }],
   ['xs', 'DR-Xs', { lines: [['R', 'sEO 0s6d (FB, E-slice)', 1], ['.', 'RZP-Xs 4c4e', 1],
       ['(U2 D F2 D2 F2 R)', 'DR-1s (FB, 2c5, layer UD)', 7], ["(F2 U2 R2 B' D2 F' R L')", 'slice fix \u2192 DR (UD, 2c3,2e)', 15]],
     htrText: "U B2 R2 U B2 U'", restText: 'B2', htrMoves: 6, total: 22 }],
-  ['ps', 'pseudo DR', { lines: [['(L2 D)', 'EO (FB)', 2], ['.', 'pseudo DR-4c4e', 2],
+  ['ps', 'pseudo DR', { lines: [['(L2 D)', 'EO-0s8d (FB)', 2], ['.', 'pseudo DR-4c4e', 2],
       ["L U2 B2 R2 B' R B' L", 'pseudo DR (RL, 4b4, layer FB)', 10], ["L' R' B' F'", 'DR (FB, 4b4,4e)', 12]],
     finText: "(L' U2 L D2 R2 B2 R' D2 L)", total: 21 }],
   ['sh', 'Shiftable EO', { lines: [['.', 'EO-2s2d (RL\u2192FB)', 0], ['.', '(DR-0c4e)-3c2e', 0],
       ['F2 U2 B U B', 'DR-0c4e (UD, 4b2)', 5], ["(U B2 R' F2 B2 L')", 'DR (UD, 2c3,2e)', 11]],
     htrText: "(U' B2 L2 U R2 F2 U')", restText: '(F2 D2 B2 F2)', htrMoves: 7, total: 21 }],
-  ['ef', 'EO-free', { lines: [['.', 'EO-2s2d', 0], ["L'", 'DR-6c6e 0fs 1fd', 1], ["(F2 L2 F2 U2 D' L2 F2 R)", 'DR (UD, 2c5,2e)', 9]],
+  ['ef', 'EO-free', { lines: [['.', 'EO-2s2d (FB)', 0], ["L'", 'DR-6c6e 0fs 1fd', 1], ["(F2 L2 F2 U2 D' L2 F2 R)", 'DR (UD, 2c5,2e)', 9]],
     htrText: "F U2 B (U2 B' R2 B D2 B')", restText: '(R2 D2 F2 D2)', htrMoves: 9, total: 22 }],
 ];
 // a sample as a recon: its one-line solution (normal moves, then the inverse moves undone,
@@ -8683,26 +8682,9 @@ function reconSample(id){
   }
   return { ...q, lin };
 }
-// The preview: the recon of a sample, the lines a change of setting touched lit up for a
-// moment.  The sample is written again with the settings before the change and the two are
-// compared, so a change that also brings up another sample lights its lines too; switching
-// the sample alone lights nothing.
+// The preview: the recon of a sample as the settings write it
 function ReconPreview({ id, f }){
-  const prev = useRef(null), [mark, setMark] = useState({ id: null, chg: [], n: 0 });
-  const q = reconSample(id), text = reconText(q, f), lines = text.split('\n');
-  const fk = JSON.stringify(f);
-  useEffect(() => {
-    const p = prev.current;
-    if(p && p.fk !== fk){
-      const old = reconText(q, p.f).split('\n');
-      const chg = lines.map((l, i) => l !== old[i]);
-      setMark(m => ({ id, chg, n: m.n + 1 }));
-    } else if(p && p.id !== id) setMark(m => ({ id, chg: [], n: m.n }));
-    prev.current = { id, f, fk };
-  }, [fk, id]);
-  const chg = mark.id === id ? mark.chg : [];
-  return (<pre className="prev">{lines.map((l, i) =>
-    <span key={i + '.' + (chg[i] ? mark.n : 0)} className={'pl' + (chg[i] ? ' chg' : '')}>{l || ' '}</span>)}</pre>);
+  return <pre className="prev">{reconText(reconSample(id), f)}</pre>;
 }
 // a group of settings on a Settings page
 const PSec = ({ title, children }) => (
@@ -8777,11 +8759,23 @@ function eoLabel(lab, f = PREF_DEF){
   if(/^EO-\ds\dd$/.test(base) && /\u2192/.test(parts[0]))
     base = f.shLab === 'name' ? 'Shiftable EO' : f.shLab === 'both' ? 'Shiftable EO (' + base + ')' : base;
   if(!/^(UD|RL|FB)(→(UD|RL|FB))?$/.test(parts[0])) return L.trim();
-  if(f.eoAx !== true) return base;
-  // eoAxA: "UD-axis".  EO, UD / EO, UD-axis
-  const P = f.eoAxA ? [parts[0] + '-axis', ...parts.slice(1)] : parts;
-  return [base, ...P].join(sepOf(f));
+  // the axis, set for each kind of EO line on its own (EO_AX_ROWS): off, UD, UD-axis or (UD)
+  const kind = sm ? 'axSEO' : /^wrong-axis EO$/.test(base) ? 'axWA' : /^EO-0s8d$/.test(m[1].trim()) ? 'ax08'
+             : /\u2192/.test(parts[0]) ? 'axSH' : /^EO-\ds\dd$/.test(m[1].trim()) ? 'axEOM' : 'axEO';
+  const how = f[kind] || (f.eoAx === true ? (f.eoAxA ? 'axis' : 'ax') : 'off');
+  if(how === 'off') return base;
+  let ax = parts[0];
+  // a Shiftable EO's axes: from -> to (f.shAxW 'both'), the one it starts on, or the one it ends on
+  if(kind === 'axSH' && f.shAxW && f.shAxW !== 'both'){ const [a0, a1] = ax.split('\u2192'); ax = f.shAxW === 'from' ? a0 : a1; }
+  if(how === 'axis') ax += '-axis';
+  // a slice EO's slice (E-slice) after the axis, unless left out
+  const P = [ax, ...(kind === 'axSEO' && f.seoSlice === false ? [] : parts.slice(1))];
+  return how === 'paren' ? base + ' (' + P.join(sepOf(f)) + ')' : [base, ...P].join(sepOf(f));
 }
+// the EO lines whose axis is set on its own, and the sample each shows on
+const EO_AX_ROWS = [['axEO', 'EO', 'EO (UD)', 'edh'], ['axWA', 'wrong-axis EO', 'wrong-axis EO (UD)', 'wa'],
+                    ['ax08', 'EO-0s8d', 'EO-0s8d (FB)', 'ps'], ['axSEO', 'Slice EO', 'sEO 0s6d (FB, E-slice)', 'xs'],
+                    ['axSH', 'Shiftable EO', 'EO-2s2d (RL\u2192FB)', 'sh'], ['axEOM', 'EOM (EO-free)', 'EO-2s2d (FB)', 'ef']];
 // a stage line "U (R F')" as its normal and inverse moves
 const mvSides = t => { const n = (t.match(/^[^()]*/) || [''])[0].trim(), i = (t.match(/\(([^()]*)\)/) || [, ''])[1].trim();
   const tk = x => x && x !== '.' ? x.split(/\s+/) : []; return [tk(n), tk(i)]; };
@@ -9148,6 +9142,9 @@ export default function DRFinderPlus(){
                                       delete v.seoName; delete v.eoAx; delete v.eoAxF; }
              v.ver = PREF_VER;
            }
+           if(v.eoAx === true && !('axEO' in v))
+             for(const [k] of EO_AX_ROWS) v[k] = v.eoAxA ? 'axis' : 'ax';
+           delete v.eoAx; delete v.eoAxA;
            return { ...PREF_DEF, ...v }; } }catch(e){}
     return { ...PREF_DEF };
   });
@@ -10581,10 +10578,21 @@ export default function DRFinderPlus(){
                      options={[['finish','finish'],['solved','solved']]}/></div>
             </PSec>
 
+            <PSec title="EO axes">
+              {EO_AX_ROWS.map(([k, name, lab, smp]) => {
+                const ax = /\u2192/.test(lab) ? 'RL\u2192FB' : /\((\w+)/.exec(lab)[1];
+                return (<div className="prow col" key={k}><span>{name}</span>
+                  <Seg small raw value={pref[k] || 'off'} onChange={v=>setR({ [k]: v }, prevS === smp ? null : smp)}
+                       options={[['off','off'],['ax',ax],['axis',ax + '-axis'],['paren','(' + ax + ')']]}/>
+                  {k === 'axSEO' && <div className={'sub-set' + (pref.axSEO && pref.axSEO !== 'off' ? '' : ' dis')}>
+                    <Check on={pref.seoSlice !== false} onChange={v=>setR({ seoSlice: v }, 'xs')}>Write the slice (E-slice)</Check></div>}
+                  {k === 'axSH' && <div className={'sub-set prow' + (pref.axSH && pref.axSH !== 'off' ? '' : ' dis')}><span>Axes</span>
+                    <Seg small raw inline value={pref.shAxW || 'both'} onChange={v=>setR({ shAxW: v }, 'sh')}
+                         options={[['both','RL\u2192FB'],['from','RL'],['to','FB']]}/></div>}
+                </div>); })}
+            </PSec>
+
             <PSec title="EO lines">
-              <Check on={pref.eoAx === true} onChange={v=>setR({ eoAx: v }, prevS === 'edh' || prevS === 'ps' ? null : 'edh')}>Write the EO axis</Check>
-              <div className={'sub-set' + (pref.eoAx === true ? '' : ' dis')}>
-                <Check on={!!pref.eoAxA} onChange={v=>setPref({ eoAxA: v })}>Add -axis</Check></div>
               <Check on={pref.seoXsYd !== false} onChange={v=>setR({ seoXsYd: v }, 'xs')}>Slice EO: write the EO-XsYd</Check>
               <div className="prow col"><span>Shiftable EO</span>
                 <Seg small raw value={pref.shLab || 'xs'} onChange={v=>setR({ shLab: v }, 'sh')}
