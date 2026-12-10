@@ -5931,8 +5931,9 @@ function shiftCount(st, e, a){
 // at the last quarter turn off the DR axis in front of it, and only DR moves come between.
 // Seen with the four pieces that end up in slice a counted as the slice edges (for a
 // Shiftable EO: the good slice-a and the bad other edges, flipped over), the DR-0cXe is a
-// DR, so the class in front of the trigger is the trigger's own, as for a DR: it is
-// written (DR-0c4e)-4c4e.
+// DR, so the class in front of the trigger is the trigger's own, as for a DR (after a
+// Shiftable EO the RZP line writes it (DR-0c4e)-4c4e; after an EO it writes the cube's own
+// DR class).
 function zcRZP(c, a, set, X0){
   const groups = triggerGroups(set.trg || null);
   const end = [c.nm.length, c.im.length];
@@ -6019,10 +6020,14 @@ function zcRead(x, scramble, set){
   const len = x.nm.length + x.im.length;
   const hz = htrOf(node, a);
   const zl = 'DR-0c' + X + 'e (' + AX[a] + (hz ? ', ' + hz.name : '') + ')';
-  // the RZP line: the class toward the DR-0cXe that the trigger gives, written
-  // (DR-0c4e)-4c4e, after an EO and after a Shiftable EO alike.  It follows from the moves
-  // and the kind of the DR-0cXe alone (the cube's own DR class at that point does not).
-  const rzLab = c.rz ? '(DR-0c' + X + 'e)-' + c.rz.cls : '';
+  // the RZP line: after a Shiftable EO the class toward the DR-0cXe that the trigger gives,
+  // written (DR-0c4e)-4c4e; after a plain EO the cube's own DR class at that point (DR-4c6e)
+  let rzLab = '';
+  if(c.rz){
+    if(c.sh) rzLab = '(DR-0c' + X + 'e)-' + c.rz.cls;
+    else { const m = C.drm(frameNode(X0, c.nm.slice(0, c.rz.mp[0]), c.im.slice(0, c.rz.mp[1])), a);
+           rzLab = 'DR-' + m.c + 'c' + m.e + 'e'; }
+  }
   return {
     kind: c.sh ? 'shift' : 'eo', eo: c.eo, axis: a, eoAxis: c.e, total: len,
     lin: reduce(c.nm.concat(C.invertSeq(c.im))), noFin: true,
