@@ -33,11 +33,11 @@ The left panel has one tab for each DR family. Each family can be reached from s
 
 The finish after the DR is the optimal one within the settings. The settings include the quarter-turn limits per HTR subset, and optional DR-breaking finishes (HTR-1s, 4a1,4e, HTR-2s). A DR-breaking finish is used only when it is shorter; when the same moves read as an ordinary HTR and finish on one side, they are written that way.
 
-The RZP details can cut the NISS switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule: drag each ARM to the fewest pairs it switches at, or to "never").
+Each RZP has a NISS group: before step (the RZP starts on the other side from the EO), during step (the RZP itself uses both sides), and for DR the switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule: drag each ARM to the fewest pairs it switches at, or to "never"). Before step can be decided by the EO: only after an EO of at most N moves, or only while the scramble has fewer than N EOs within the EO settings (the box shows the count for the scramble you typed; for Shiftable EO and EO-0s8d it counts those steps).
 
 pseudo DR and DR-0cXe use the DR tab's EO settings unless their "Same as DR" is turned off.
 
-The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written (commas or spaces between the parts, the DR line as DR / HTR subset / both with or without the axis, DR-Xs as `DR-1s, 4b2` or `4b2-1s`, Slice EO with or without its EO-XsYd), the display (including a net of the scrambled cube and the colour of each face), and the search (one more move on every step limit).
+The gear button opens Settings: other names (DR-Xs / DR-fe, pseudo DR / DR-RLUD / DR-2s 8fe, Slice EO, misoriented Slice EO), how the recon is written (commas or spaces between the parts, the DR line as DR / HTR subset / both with or without the axis, DR-Xs as `DR-1s, 4b2` or `4b2-1s`, Slice EO with or without its EO-XsYd), the display (including a net of the scrambled cube and the colour of each face, whether Best solutions shows the other solutions of the same and one more move, and two columns of Best solutions on a wide screen), and the search (one more move on every step limit).
 
 ## Labels
 
@@ -55,6 +55,7 @@ The (?) buttons next to some settings explain them in more detail.
 - Everything inside the settings is searched; nothing is cut by time or by a number of rows. Past the DR limit (the default 4a1,4e limit of 12), the DR is searched from the EO, wrong-axis EO and EOM starts.
 - The pseudo DR finish turns the pseudo DR into a DR with up to 4 layer moves, then finishes optimally.
 - DR is searched first; the other families start when it is done. They run in Web Workers, one per family lane (DR-Xs, pseudo DR, DR-0cXe) when the device has the cores for it, so those lanes run side by side.
+- Changing how the results are read or finished (RZP, NISS, triggers, Slice EO and so on) finishes them again by itself, without a new search. Only a wider search range asks to search again.
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
 ## Source and build
