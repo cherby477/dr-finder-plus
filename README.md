@@ -33,6 +33,8 @@ The left panel has one tab for each DR family. Each family can be reached from s
 
 The finish after the DR is the optimal one within the settings. The settings include the quarter-turn limits per HTR subset, and optional DR-breaking finishes (HTR-1s, 4a1,4e, HTR-2s). A DR-breaking finish is used only when it is shorter; when the same moves read as an ordinary HTR and finish on one side, they are written that way.
 
+Every RZP stage can be switched off (the EO, wrong-axis, RZP-Xs, pseudo DR and DR-0cXe ones): the route is then read without it, for example wrong-axis EO → DR or Slice EO → DR-Xs, the first step ending at its last quarter turn.
+
 Each RZP has a NISS row (next to Triggers) that opens its NISS settings: before step (the RZP starts on the other side from the EO), during step (the RZP itself uses both sides), and for DR the switch by ARM + pairs (sub-7 rate, the table from blog.uesyuu.com, or your own rule: drag each ARM to the fewest pairs it switches at, or to "never"). Before step can be decided by the EO: only after an EO of at most N moves, or only while the scramble has fewer than N EOs within the EO settings (the box shows the count for the scramble you typed; for Shiftable EO and EO-0s8d it counts those steps).
 
 pseudo DR and DR-0cXe use the DR tab's EO settings unless their "Same as DR" is turned off.

@@ -4631,7 +4631,17 @@ function route(nm, im, drAxis, lim, X0){
   }
   // a wrong-axis EO of zero moves is legitimate: the scramble may already have it, in
   // which case there is simply no quarter turn on the DR axis to point at
-  if(L.wrongAxis){
+  // with the wrong-axis RZP off: wrong-axis EO -> DR, the EO ending at the solution's last
+  // quarter turn on the DR axis (no trigger), as the EO branch reads EO -> DR
+  if(L.wrongAxis && L.waUseRZP === false){
+    const v = forAxis(drAxis), c2 = v.st.waNoTrg;
+    if(c2){
+      const ep = c2.waPos, e2 = ep[0] + ep[1];
+      if(e2 <= L.waEo && drFits(e2) && (L.nissEO || oneSided([0,0], ep)))
+        return { kind:'wrong-axis EO->DR', eoAxis:drAxis, eo:e2, eoPos:ep,
+                 mid:e2, midPos:ep, st:v.st, nm:v.nm, im:v.im, noRzp:true };
+    }
+  } else if(L.wrongAxis){
     for(const c of st.waCands){
       if(c.wa > L.waEo) continue;
       const v = forAxis(drAxis, c.cut), c2 = waAgain(v, c);
@@ -5130,6 +5140,52 @@ function xsRead(x, scramble, lim){
     const qtsOn = (seq, upto, axes) => { const o = [];
       for(let k = 0; k < upto; k++) if(C.MOVE_AMT[seq[k]] !== 2 && axes.includes(C.FACE_AXIS[seq[k][0]])) o.push(k + 1);
       return o; };
+    // the slice EO boundary before rp: the latest move that can change the slice EO on each
+    // side by default, an earlier one when the later ones all keep it.  After the scramble
+    // only e-axis quarter turns can; before it (premoves) quarter turns on both axes other
+    // than d can.  A half turn on the same axis right before the slice EO's last quarter
+    // turn is written after it, so the slice EO ends on its quarter turn.
+    const seoEnd = (d, e, rp) => {
+      const c = 3 - d - e;
+      const qa = [0].concat(qtsOn(A0, rp[0], [e])), qb = [0].concat(qtsOn(B0, rp[1], [e, c]));
+      const cands = [];
+      for(const i of qa) for(const j of qb) cands.push([i, j]);
+      cands.sort((u, v) => (u[0] + u[1]) - (v[0] + v[1]));
+      if(!L.seoNiss) for(let k = cands.length - 1; k >= 0; k--) if(cands[k][0] && cands[k][1]) cands.splice(k, 1);
+      let ep = null;
+      for(const [i, j] of cands){
+        if(!FE.sEO(stAt(A0, B0, i, j), d, e)) continue;
+        let ok = true;
+        for(const k of qa) if(ok && k > i && !FE.sEO(stAt(A0, B0, k, j), d, e)) ok = false;
+        for(const k of qb) if(ok && k > j && !FE.sEO(stAt(A0, B0, rp[0], k), d, e)) ok = false;
+        if(ok){ ep = [i, j]; break; }
+      }
+      if(!ep) return null;
+      const axAt = (seq, p) => C.FACE_AXIS[seq[p - 1][0]];
+      const A = ep[0] ? rotateStage(A0, axAt(A0, ep[0]), ep[0]) : A0;
+      const B = ep[1] ? rotateStage(B0, axAt(B0, ep[1]), ep[1]) : B0;
+      const ep2 = [ep[0] ? Math.max(0, lastQT(A, axAt(A0, ep[0]), ep[0])) : 0,
+                   ep[1] ? Math.max(0, lastQT(B, axAt(B0, ep[1]), ep[1])) : 0];
+      return { A, B, ep2 };
+    };
+    // RZP-Xs off: Slice EO -> DR-Xs, the slice EO read before the whole solution
+    if(L.rzpOn === false){
+      for(const { d, e, b } of reads){
+        const rp = [A0.length, B0.length];
+        if(!FE.sEO(end, d, e)) continue;
+        const se = seoEnd(d, e, rp);
+        if(!se) continue;
+        const { A, B, ep2 } = se, eo = ep2[0] + ep2[1];
+        if(eo > L.seo) continue;
+        if(!L.seoNiss && ep2[0] && ep2[1]) continue;
+        if(L.drStep && L.drS && L.drS[x.goal] != null && A0.length + B0.length - eo > L.drS[x.goal]) continue;
+        const sEOst = stAt(A, B, ep2[0], ep2[1]);
+        const r = { f, d, e, b, A, B, ep: ep2, rp: [A.length, B.length], eo, rzp: eo, noRzp: true,
+                    mis: FE.sEO(sEOst, d, e) < 0, Y: xsY(sEOst, d, e) };
+        if(!best || r.eo < best.eo) best = r;
+      }
+      continue;
+    }
     for(const { d, e, b } of reads){
       for(const side of [0, 1]){
         const seq = side ? B0 : A0;
@@ -5201,13 +5257,14 @@ function xsRead(x, scramble, lim){
     return [n, i ? '(' + i + ')' : ''].filter(Boolean).join(' ') || '.';
   };
   const E = pos(best.ep), R = pos(best.rp), Z = [nm.length, im.length];
+  // the slice EO is written in EO-XsYd form: 0s (or 4s when misoriented) and the bad
+  // DR-layer edges Y, which decide the X of the DR-Xs (see the DR-Xs laws); the last line
+  // is the DR-Xs, labelled by the caller
+  const seoLine = [seg([0, 0], E), 'sEO ' + (best.mis ? 4 : 0) + 's' + best.Y + 'd (' + AX[best.e] + ', '
+                   + XS_SLICE[best.d] + '-slice)', best.eo];
   return { ...best, nm, im,
-    // the slice EO is written in EO-XsYd form: 0s (or 4s when misoriented) and the bad
-    // DR-layer edges Y, which decide the X of the DR-Xs (see the DR-Xs laws)
-    lines: [[seg([0, 0], E), 'sEO ' + (best.mis ? 4 : 0) + 's' + best.Y + 'd (' + AX[best.e] + ', '
-                            + XS_SLICE[best.d] + '-slice)', best.eo],
-            [seg(E, R), 'RZP-Xs ' + best.cls, best.rzp],
-            [seg(R, Z), null, nm.length + im.length]] };
+    lines: best.noRzp ? [seoLine, [seg(E, Z), null, nm.length + im.length]]
+                      : [seoLine, [seg(E, R), 'RZP-Xs ' + best.cls, best.rzp], [seg(R, Z), null, nm.length + im.length]] };
 }
 function feReading(st, type){
   for(let d = 0; d < 3; d++) for(let e = 0; e < 3; e++){
@@ -6298,7 +6355,7 @@ function rowFinish(x, scramble, g, o = {}){
       try{ r = xsRead(x, scramble, XS); }catch(e){}
       if(r) break;
     }
-    return { total: f.total, lin: f.lin, lines: [...(r ? [r.lines[0], r.lines[1], [r.lines[2][0], o.lab, x.len]]
+    return { total: f.total, lin: f.lin, lines: [...(r ? [...r.lines.slice(0, -1), [r.lines[r.lines.length - 1][0], o.lab, x.len]]
                                                        : [[segOf(x.nm, x.im), o.lab, x.len]]),
              [f.fixText || '.', 'slice fix \u2192 DR (' + AX[f.axis] + ', ' + f.sub.name + ',' + f.sub.edges + 'e)', f.drLen]],
              finText: f.finText, htrText: f.htrText, restText: f.restText, htrMoves: f.htrMoves };
@@ -8962,6 +9019,9 @@ export default function DRFinderPlus(){
   const [xsFixPlus,setXsFixPlus]=useState(2), [xsFixSep,setXsFixSep]=useState(true);
   const xsFx = { mode: xsFixMode, len: xsFixLen, plus: xsFixPlus, sep: xsFixSep };
   const [xsSeo,setXsSeo]=useState(1), [xsRzpStep,setXsRzpStep]=useState(true);
+  // the RZP-Xs and wrong-axis RZP stages can be switched off (Slice EO -> DR-Xs,
+  // wrong-axis EO -> DR), as the EO branch's RZP
+  const [xsRzpOn,setXsRzpOn]=useState(true), [waRzpOn,setWaRzpOn]=useState(true);
   const [xsRzp,setXsRzp]=useState(2), [xsRzpS,setXsRzpS]=useState(1);
   const [xsTrg,setXsTrg]=useState(null), [xsFeTrg,setXsFeTrg]=useState(null);
   // NISS in the slice EO and inside the RZP-Xs step; the DR-Xs limits counted on the whole
@@ -9061,7 +9121,7 @@ export default function DRFinderPlus(){
   const subLimE = subOn ? subLim : null;
   const resetAll = () => {
     setBrkOn(false); setBrkT(BRK_DEF); setSpanOn(false); setSpan(1); setFspan(FSPAN_DEF);
-    setXsSeoNiss(true); setXsRzpNiss(false); setXsDrStep(false); setXsDrS({ fe1s:6, fe2s:3, fe3s:3 });
+    setXsSeoNiss(true); setXsRzpNiss(false); setXsRzpOn(true); setWaRzpOn(true); setXsDrStep(false); setXsDrS({ fe1s:6, fe2s:3, fe3s:3 });
     setXsOnR(true); setXsSeo(1); setXsRzpStep(true); setXsRzp(2); setXsRzpS(1); setXsTrg(null); setXsFeTrg(null);
     setXsFixMode('plus'); setXsFixLen(7); setXsFixPlus(2); setXsFixSep(true);
     setSubOn(true); if(A) setSubLim({...A.SUB_DEF}); setQtSubF(QT_ALL_DEF());
@@ -9096,6 +9156,7 @@ export default function DRFinderPlus(){
     xsFixLen:[xsFixLen,setXsFixLen], xsFixPlus:[xsFixPlus,setXsFixPlus], xsFixSep:[xsFixSep,setXsFixSep], xsSeo:[xsSeo,setXsSeo],
     xsRzpStep:[xsRzpStep,setXsRzpStep], xsRzp:[xsRzp,setXsRzp], xsRzpS:[xsRzpS,setXsRzpS], xsTrg:[xsTrg,setXsTrg],
     xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss],
+    xsRzpOn:[xsRzpOn,setXsRzpOn], waRzpOn:[waRzpOn,setWaRzpOn],
     xsDrStep:[xsDrStep,setXsDrStep], xsDrS:[xsDrS,setXsDrS], rzpS:[rzpS,setRzpS], waRzpS:[waRzpS,setWaRzpS],
     efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
     eoFree:[eoFree,setEoFree], edh:[edh,setEdh], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
@@ -9157,18 +9218,18 @@ export default function DRFinderPlus(){
   // at 14, the deepest exhaustive search offered).
   const drDepth = !stepD ? drMax : Math.min(14, Math.max(
     edh ? rzpEnd + drS : 0,
-    wrongAxis ? (stepW ? waEo + waRzpS : waRzp) + drS : 0,
+    wrongAxis ? (!waRzpOn ? waEo : stepW ? waEo + waRzpS : waRzp) + drS : 0,
     eoFree ? (stepF ? efEom + efRzpS : efRzp) + drS : 0, 1));
   const xsTrgE = xsTrg || TRG_DEF(), xsFeE = xsFeTrg || (A ? A.XS_FE_TRIGGERS.map(() => true) : []);
   const xsDrPer = xsDrStep && xsOnR;
-  const xsSet = { on: xsOnR, seo: xsSeo, rzpStep: xsRzpStep, rzp: xsRzp, rzpS: xsRzpS, trg: xsTrgE, feTrg: xsFeE,
+  const xsSet = { on: xsOnR, rzpOn: xsRzpOn, seo: xsSeo, rzpStep: xsRzpStep, rzp: xsRzp, rzpS: xsRzpS, trg: xsTrgE, feTrg: xsFeE,
                   seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
                   co: { on: xsCoOn, max: xsCoMax, niss: xsCoNiss } };
   const xsAnyR = xsOnR || xsCoOn;
   const coOf = x => coRead(x.nm, x.im, xsSet.co);
   // the latest the RZP-Xs can end, and the DR-Xs limits as searched (per step: that plus
   // the step, up to the family's cap)
-  const xsRzEnd = xsRzpStep ? xsSeo + xsRzpS : xsRzp;
+  const xsRzEnd = !xsRzpOn ? xsSeo : xsRzpStep ? xsSeo + xsRzpS : xsRzp;
   const limE = xsDrPer ? { ...lim, ...Object.fromEntries(['fe1s','fe2s','fe3s']
                    .map(g => [g, Math.min(CAP[g], xsRzEnd + xsDrS[g])])) } : lim;
   const toXsDrStep = v => { if(v === xsDrStep) return;
@@ -9203,7 +9264,7 @@ export default function DRFinderPlus(){
   const drLims = { eo: eoMax, waEo: wrongAxis ? waEo : -1, efEom: eoFree ? efEom : -1,
                    efRz: eoFree ? (stepF ? efEom + efRzpS : efRzp) : -1,
                    rzpOn: edh && useRZP, rzp: rzpMax, rzpS: stepR ? rzpS : null,
-                   waRzp: wrongAxis ? waRzp : null, waRzpS: stepW ? waRzpS : null };
+                   waRzp: wrongAxis && waRzpOn ? waRzp : null, waRzpS: stepW && waRzpOn ? waRzpS : null };
   const drCover = { d: drDepth, sub: subLimE, niss: drNiss, lims: drLims };
   const drStale = (() => {
     const c = raw && raw.cover; if(!c) return false;
@@ -9513,7 +9574,7 @@ export default function DRFinderPlus(){
   const [fromOf,setFromOf]=useState({});
   // the DR reading settings (as Best solutions reads them), for the from filter and the recon
   const drLimR = { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
-    stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+    stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waUseRZP: waRzpOn,
     nissEO, rzpBefore, rzpBeforeBy: rzpBy, rzpBeforeLen: rzpByLen, rzpBeforeN: rzpByN,
     rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP, armSw, armMode, armPct, armSet,
     efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE };
@@ -9534,10 +9595,11 @@ export default function DRFinderPlus(){
   const ALLT = n => Array.from({ length: n }, () => true);
   const drOpen = { ...drLimR, armSw: false, rzp: 20, rzpS: 20, stepR: false, waRzp: 20, waRzpS: 20, stepW: false,
                    efRzp: 20, efRzpS: 20, stepF: false, rzpBefore: true, rzpBeforeBy: 'all', rzpDuring: true,
-                   triggers: ALLT(TRG.length), waTrg: ALLT(3), efTrg: ALLT(EF.length) };
-  const drTries = [drLimR, drOpen, { ...drOpen, useRZP: false }];
-  const xsTries = [xsSet, { ...xsSet, rzpStep: false, rzp: 20, rzpNiss: true, drStep: false,
-                            trg: ALLT(TRG.length), feTrg: ALLT(A ? A.XS_FE_TRIGGERS.length : 0) }];
+                   triggers: ALLT(TRG.length), waTrg: ALLT(3), efTrg: ALLT(EF.length), waUseRZP: true };
+  const drTries = [drLimR, drOpen, { ...drOpen, useRZP: false, waUseRZP: false }];
+  const xsTries = [xsSet, { ...xsSet, rzpOn: true, rzpStep: false, rzp: 20, rzpNiss: true, drStep: false,
+                            trg: ALLT(TRG.length), feTrg: ALLT(A ? A.XS_FE_TRIGGERS.length : 0) },
+                   { ...xsSet, rzpOn: false, drStep: false }];
   const laneOpen = L => ({ ...L, rzpStep: false, rzp: 20, rzpNiss: true, rzpBefore: true, rzpBeforeBy: 'all', trg: ALLT(TRG.length) });
   const psOpenR = { ...psSet, rzpStep: false, rzp: 20, rzpNiss: true, trg: ALLT(TRG.length),
                     lanes: { n: laneOpen(psSet.lanes.n), z: laneOpen(psSet.lanes.z) } };
@@ -9585,7 +9647,7 @@ export default function DRFinderPlus(){
       loose: fromNow !== 'all' && !rzpNow ? kindsOf({ dr: drTries, xs: xsTries, ps: psTries, zc: zcTries }) : null,
       strict: rzpNow ? kindsOf({ dr: [drLimR], xs: [xsSet], ps: [psSet], zc: [zcSet] }) : null };
   }, [fromNow, rzpNow, ltab, A, res, raw, resScr, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp,
-      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, nissEO, rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, trg, armSw, armMode, armPct, armSet, armSet,
+      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waRzpOn, nissEO, rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, trg, armSw, armMode, armPct, armSet, armSet,
       pairEO, pairEOMax, useRZP, efEom, efRzp, efTrg, subLimE, xsKey, zcKey, JSON.stringify(psSet)]);
   const kindsAt = x => { if(!fromKinds) return null;
     return (fromKinds.strict || fromKinds.loose).get(x.goal + '|' + A.fmt(x)) || new Set(); };
@@ -9742,14 +9804,14 @@ export default function DRFinderPlus(){
     if(!raw || !A) return null;
     try{
       return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
-                                     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+                                     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waUseRZP: waRzpOn,
                                      nissEO, rzpBefore, rzpBeforeBy: rzpBy, rzpBeforeLen: rzpByLen, rzpBeforeN: rzpByN,
                                      rzpDuring, triggers:trg, armSw, armMode, armPct, armSet,
                                      pairEO, pairEOMax, useRZP, eoFree,
                                      efEom, efRzp, efTrg, subLim:subLimE,
                                      edh, wrongAxis, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
     }catch(e){ return []; }
-  }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg,
+  }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waRzpOn,
       nissEO, rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, trg, armSw, armMode, armPct, armSet,
       pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
@@ -9875,9 +9937,9 @@ export default function DRFinderPlus(){
       // from one RZP-Xs: only the rows up to its shortest + span (rows read through it)
       const xsSp = spanOfF('xs');
       const rows = xsRows.filter(x => x.__xr);
-      const use = xsSp == null ? rows : A.spanKeep(rows, x => A.prefixKey(x.__xr.lines.slice(0, 2)), x => x.len, xsSp);
-      out.s = grp(use.filter(x => x.__ff).map(x => { const r = x.__xr, f = x.__ff;
-        return { lines: [r.lines[0], r.lines[1], [r.lines[2][0], famRowLab(x), x.len], fixLine(f)], ...finOf(f) }; }));
+      const use = xsSp == null ? rows : A.spanKeep(rows, x => A.prefixKey(x.__xr.lines.slice(0, -1)), x => x.len, xsSp);
+      out.s = grp(use.filter(x => x.__ff).map(x => { const r = x.__xr, f = x.__ff, k = r.lines.length - 1;
+        return { lines: [...r.lines.slice(0, k), [r.lines[k][0], famRowLab(x), x.len], fixLine(f)], ...finOf(f) }; }));
     }
     if(xsCoOn)
       out.c = grp(xsRows.filter(x => x.__ff && coOf(x)).map(x => { const f = x.__ff;
@@ -10028,12 +10090,14 @@ export default function DRFinderPlus(){
             <Stage k="eo" name="wrong-axis EO">
               <Slider label="Max moves" value={waEo} max={2} color="var(--eo)" onChange={setWaEOv}/>
             </Stage>
-            <Stage k="rzp" name="RZP">
+            <Stage k="rzp" name="RZP" off={!waRzpOn} right={<Switch on={waRzpOn} onChange={setWaRzpOn} label="wrong-axis RZP"/>}>
+              <div className={'stack' + (waRzpOn ? '' : ' dis')}>
               <CountSwitch step={stepW} onSet={toStepW}/>
               {stepW
                 ? <Slider label="Moves in step" value={waRzpS} max={2} color="var(--rzp)" plus onChange={setWaRzpS}/>
                 : <Slider label="Max moves" value={waRzp} max={4} color="var(--rzp)" onChange={setWaRZPv}/>}
               <Opener label="Triggers" count={waTrg.filter(Boolean).length + '/' + waTrg.length} onClick={()=>setOpenWaT(true)}/>
+              </div>
             </Stage>
           </Branch>
           <Branch name="EO-free" on={eoFree} setOn={setEoFree}
@@ -10067,7 +10131,8 @@ export default function DRFinderPlus(){
             <Slider label="Max moves" value={xsSeo} max={2} color="var(--eo)" onChange={setXsSeo}/>
             <Check on={xsSeoNiss} onChange={setXsSeoNiss}>NISS slice EO</Check>
           </Stage>
-          <Stage k="rzp" name="RZP-Xs">
+          <Stage k="rzp" name="RZP-Xs" off={!xsRzpOn} right={<Switch on={xsRzpOn} onChange={setXsRzpOn} label="RZP-Xs"/>}>
+            <div className={'stack' + (xsRzpOn ? '' : ' dis')}>
             <CountSwitch step={xsRzpStep} onSet={toXsStep}/>
             {xsRzpStep
               ? <Slider label="Moves in step" value={xsRzpS} max={2} color="var(--rzp)" plus onChange={setXsRzpS}/>
@@ -10075,6 +10140,7 @@ export default function DRFinderPlus(){
             <div className={xsOnR ? '' : 'dis'}><Check on={xsRzpNiss} onChange={setXsRzpNiss}>NISS during step</Check></div>
             <Opener label="Triggers" onClick={()=>setOpenXsT(true)}
                     count={(xsTrgE.filter(Boolean).length + xsFeE.filter(Boolean).length) + '/' + (xsTrgE.length + xsFeE.length)}/>
+            </div>
           </Stage>
           </Branch>
           <Branch name="CO" on={xsCoOn} setOn={setXsCoOn}
