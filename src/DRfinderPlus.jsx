@@ -8335,8 +8335,9 @@ const HELP = {
   fixName: ["Start the slice fix line with \"slice fix\".", 'slice fix, 4b2,2e'],
   best2: ['On a wide screen, Best solutions is laid out in two columns, and the page widens to make room.'],
   others: ["Under each best solution, the other solutions of the same length (+2 at 22) and one move longer (5 at 23). Off: only the best one."],
-  comma: ["Put a comma between the parts of every comment (and after the RZP when it shares the DR line). Off: a space.", 'DR, 4a1,4e, FB\nDR 4a1,4e FB'],
-  rzpOwn: ["Write the RZP on a line of its own. Off: the RZP moves open the DR line (with a comma after them when commas are on)."],
+  comma: ["Put a comma between the parts of every comment. Off: a space.", 'DR, 4a1,4e, FB\nDR 4a1,4e FB'],
+  rzpOwn: ["Write the RZP on a line of its own. Off: the RZP moves open the DR line."],
+  rzpComma: ["When the RZP moves open the DR line, put a comma after them.", "U R, F2 L2 U' R // DR 2c3 4e"],
   sameEo: ["Use the EO settings of DR (Max moves, NISS EO, pairs). Off: this family has EO settings of its own."],
   h1: ["Search for finishes after the DR like R L' U2 R L'.", "U D R2 U // HTR\nR' L // HTR-1s\nU2 R' L // finish"],
   ax: ["Search for finishes after the DR like F U2 R2 L2 D2 B.", "U R2 U // HTR\nF // DR (FB, 4a1,4e)\nU2 R2 L2 D2 B' // finish"],
@@ -8388,8 +8389,9 @@ const HELP_JA = {
   fixName: "slice fix の行の先頭に「slice fix」と書きます。",
   best2: '広い画面では Best solutions を2列に並べます。そのぶんページの幅も広げます。',
   others: "最良の解の下に、同じ手数のほかの解（+2 at 22）と、1手長い解（5 at 23）を出します。オフにすると最良の1つだけを出します。",
-  comma: "すべてのコメントで、区切りにコンマを入れます（RZP を DR の行にまとめるときの RZP の後ろも）。オフにすると空白で区切ります。",
-  rzpOwn: "RZP を1行で書きます。オフにすると RZP の手を DR の行の先頭に書きます（コンマがオンなら RZP の後ろにコンマ）。",
+  comma: "すべてのコメントで、区切りにコンマを入れます。オフにすると空白で区切ります。",
+  rzpOwn: "RZP を1行で書きます。オフにすると RZP の手を DR の行の先頭に書きます。",
+  rzpComma: "RZP の手を DR の行の先頭に書くとき、RZP の後ろにコンマを入れます。",
   sameEo: "DR と同じ EO の設定（Max moves・NISS EO・pairs）を使います。オフにすると、このファミリーだけの EO の設定になります。",
   h1: "R L' U2 R L'のようなDR後の解答を探します。",
   ax: "F U2 R2 L2 D2 BのようなDR後の解答を探します。",
@@ -8630,7 +8632,7 @@ const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo 
                    famSub:true, famCF:true, xsStyle:'name',
                    axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
-                   drWord:'space', drAx:false, rzpOwn:false, comma:false,
+                   drWord:'space', drAx:false, rzpOwn:false, rzpComma:false, comma:false,
                    net:false, others:true, best2:false, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
@@ -8642,7 +8644,7 @@ const PREF_PAGES = [['Names', 'Other names for DR-Xs, pseudo DR, Slice EO and mi
                     ['Search', 'Step limits +1']];
 const PREF_KEYS = {
   Names: ['nameXs', 'namePs', 'seoName', 'misName'],
-  Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpLab', 'htrLine',
+  Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpComma', 'rzpLab', 'htrLine',
           'finLab', 'axEO', 'axWA', 'ax08', 'axSEO', 'axSH', 'axEOM', 'seoSlice', 'shAxW', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
   Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'helpOn', 'helpLang', 'net', 'faceCol'],
@@ -8886,7 +8888,8 @@ function reconParts(q, f = PREF_DEF){
     return [t, r[1], r[2]];
   });
   // without an RZP line the RZP moves open the DR line (the search still went through it)
-  const rzpMode = f.rzpOwn === false ? (f.comma !== false ? 'comma' : 'merge') : 'line';
+  // (the comma after the RZP is its own setting, f.rzpComma, apart from the commas in the comments)
+  const rzpMode = f.rzpOwn === false ? (f.rzpComma ? 'comma' : 'merge') : 'line';
   if(rzpMode !== 'line'){
     const out = [];
     for(let k = 0; k < rows.length; k++){
@@ -9142,6 +9145,7 @@ export default function DRFinderPlus(){
                                       delete v.seoName; delete v.eoAx; delete v.eoAxF; }
              v.ver = PREF_VER;
            }
+           if(!('rzpComma' in v) && v.rzpOwn === false) v.rzpComma = v.comma !== false;
            if(v.eoAx === true && !('axEO' in v))
              for(const [k] of EO_AX_ROWS) v[k] = v.eoAxA ? 'axis' : 'ax';
            delete v.eoAx; delete v.eoAxA;
@@ -10569,6 +10573,8 @@ export default function DRFinderPlus(){
                 <input type="text" className="pin" value={pref.empty == null ? '.' : pref.empty} maxLength={4}
                        aria-label="Empty step" onChange={e=>setPref({ empty: e.target.value })}/></div>
               <Check on={pref.rzpOwn !== false} onChange={v=>setPref({ rzpOwn: v })} help="rzpOwn">RZP on its own line</Check>
+              <div className={'sub-set' + (pref.rzpOwn !== false ? ' dis' : '')}>
+                <Check on={!!pref.rzpComma} onChange={v=>setPref({ rzpComma: v })} help="rzpComma">Comma after the RZP</Check></div>
               <div className={'sub-set prow' + (pref.rzpOwn !== false ? '' : ' dis')}><span>Named</span>
                 <Seg small raw inline value={pref.rzpLab || 'rzp'} onChange={v=>setPref({ rzpLab: v })}
                      options={[['cls','DR-4c4e'],['rzp','RZP'],['rzpcls','RZP 4c4e']]}/></div>
