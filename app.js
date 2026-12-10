@@ -277,6 +277,7 @@
   .dis{opacity:.4;pointer-events:none;user-select:none}
   .dimmed{opacity:.4}
   .stack{display:flex;flex-direction:column;gap:inherit}
+  .stg-body .stack{gap:.45rem}
   .sub-set{margin-left:1.1rem}
   .pref h4{margin:1rem 0 .35rem;font-size:.8rem;font-weight:600;color:var(--mut)}
   .fmt-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;margin:.3rem 0 .6rem}
