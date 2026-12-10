@@ -7849,10 +7849,17 @@ const CSS = `
     color:var(--bg);font-weight:600;white-space:nowrap}
   .go:hover:not(:disabled){opacity:.88}
   /* quiet text buttons under the scramble, away from Search: Random scramble, then the history */
-  .scr-ln{display:flex;flex-wrap:wrap;gap:.2rem 1.3rem;margin:.45rem 0 0 .2rem}
-  .rnd-t{padding:.2rem .1rem;background:none;color:var(--mut);font-size:.8rem;
-    text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line2)}
-  .rnd-t:hover:not(:disabled){color:var(--txt)}
+  /* Random scramble and Past scrambles: outlined buttons with an icon under the bar, apart from
+     the filled Search button */
+  .scr-ln{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
+  .rnd-t{display:inline-flex;align-items:center;gap:.45rem;padding:.42rem .8rem .42rem .65rem;
+    border:1px solid var(--line2);border-radius:7px;background:var(--panel);color:var(--txt);
+    font-size:.84rem;font-weight:500;white-space:nowrap}
+  .rnd-t svg{flex:none;color:var(--mut)}
+  .rnd-t .n{color:var(--dim);font-weight:400;font-variant-numeric:tabular-nums}
+  .rnd-t:hover:not(:disabled){border-color:var(--txt)}
+  .rnd-t:hover:not(:disabled) svg{color:var(--txt)}
+  .rnd-t:focus-visible{outline:2px solid var(--txt);outline-offset:2px}
   .rnd-t:disabled{opacity:.5;cursor:default}
   .hist{list-style:none;margin:0;padding:0}
   .hist li{display:flex;align-items:flex-start;gap:.4rem;border-bottom:1px solid var(--line)}
@@ -10261,9 +10268,19 @@ export default function DRFinderPlus(){
         {/* Random scramble and the history: quiet text buttons under the bar, away from Search */}
         <div className="scr-ln">
           <button type="button" className="rnd-t" disabled={!!busy || rndBusy} onClick={randomScr}
-                  title="Random-state scramble (WCA FMC form)">{rndBusy ? 'Random scramble \u2026' : 'Random scramble'}</button>
-          <button type="button" className="rnd-t" onClick={()=>setOpenHist(true)}
-                  title="Scrambles searched before">Past scrambles</button>
+                  title="Random-state scramble (WCA FMC form)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+              <rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/>
+              <circle cx="8.5" cy="8.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.3" fill="currentColor" stroke="none"/>
+              <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/>
+              <circle cx="8.5" cy="15.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.3" fill="currentColor" stroke="none"/>
+            </svg>
+            {rndBusy ? 'Random scramble \u2026' : 'Random scramble'}</button>
+          <button type="button" className="rnd-t" onClick={()=>setOpenHist(true)} title="Scrambles searched before">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 4v4.5H8"/><path d="M12 7.5V12l3 2"/>
+            </svg>
+            Past scrambles{hist.length > 0 && <span className="n">{hist.length}</span>}</button>
         </div>
         <div className="scr-st">
           {err ? <span className="err">{err}</span>
