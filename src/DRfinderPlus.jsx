@@ -7831,7 +7831,10 @@ const CSS = `
   .wrap.light{--bg:#f4f5f7;--panel:#ffffff;--sunk:#f7f8fa;--line:#dfe2e8;--line2:#c3c8d1;
     --txt:#14171d;--mut:#4a505d;--dim:#6f7684;--eo:#2e69b2;--rzp:#a05000;--dr:#1d7d3e;--htr:#816600;
     --fin:#914a8c;--err:#c62828}
-  .wrap .top-set{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;padding:0;line-height:0}
+  .wrap .top-set{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;padding:0;line-height:0;
+    border:0;background:none;color:var(--mut);border-radius:6px}
+  .wrap .top-set:hover{color:var(--txt)}
+  .wrap .top-set:focus-visible{outline:2px solid var(--txt);outline-offset:2px}
 
   /* top: title, then the scramble with its Search button and progress */
   .top{display:flex;align-items:center;gap:.9rem;margin-bottom:.9rem}
@@ -8150,7 +8153,11 @@ const CSS = `
   .ask{width:min(26rem,calc(100% - 2rem));padding:1.1rem 1.2rem 1rem;border:1px solid var(--line2);
     border-radius:10px;background:var(--panel);font-size:.9rem;line-height:1.5}
   .ask p{margin:0 0 1rem}
-  .ask-bt{display:flex;justify-content:flex-end;gap:.6rem}
+  .ask-bt{display:flex;justify-content:flex-end;align-items:center;gap:.6rem}
+  .ask-set{margin-right:auto;display:inline-flex;align-items:center;justify-content:center;width:2rem;height:2rem;
+    padding:0;border:0;background:none;color:var(--mut);border-radius:6px;line-height:0}
+  .ask-set:hover{color:var(--txt)}
+  .ask-set:focus-visible{outline:2px solid var(--txt);outline-offset:2px}
   .modal-bg.mid{align-items:center}
   .go.small{margin:0;padding:.35rem 1rem}
   .mq{display:flex;align-items:center;gap:.5rem;margin-bottom:.6rem;background:var(--sunk);
@@ -8312,6 +8319,7 @@ function Check({ on, onChange, children, aria, help }){
 const HELP = {
   eo: ['EO of the edges on one axis. Max moves is the EO step; pseudo DR and DR-0cXe use the same one unless their "Same as DR" is off.'],
   nissEO: ['Allow the EO to use both sides (normal and inverse).'],
+  askRe: ["After a change of settings that the results do not cover (a deeper limit, or a family not searched yet), a box asks whether to search those parts again. Off: nothing is asked and nothing is searched; the results stay as they are, marked \"Settings changed since the search.\""],
   limPlus: ["Raises the top of every step's move limit by one (not Finish). Searches with the higher limits can take much longer. When it is turned off, the limits above the old tops come back down."],
   armPct: ["Looks at the ARM and the number of pairs, and switches only when the chance of a DR in 6 moves or fewer after the switch is at least this much. You can also make your own rule by choosing ARM + pairs yourself (custom)."],
   rzpBy: ["Decides NISS before step by the EO. By EO length: only after an EO of at most this many moves. By EO count: only while the scramble has fewer EOs than this within the EO settings (max moves, NISS EO, F B option; for Shiftable EO and EO-0s8d, those steps instead). 'Now' is the count for the scramble in the box."],
@@ -8368,6 +8376,7 @@ const HELP = {
 const HELP_JA = {
   eo: 'ある1つの軸についてのエッジの向き。Max moves は EO の段階の手数です。pseudo DR と DR-0cXe も、「Same as DR」をオフにしない限り同じ設定を使います。',
   nissEO: 'EO で両側（normal と inverse）の手を使ってよいことにします。',
+  askRe: "設定を変えて、いまの結果がその設定の分を含まなくなったとき（手数を深くした、まだ探していないファミリーを ON にした など）、その部分をもう一度探すかを聞きます。OFF にすると聞かず、探し直しもしません。結果はそのまま残り、「Settings changed since the search.」と出ます。",
   limPlus: "Finish 以外のすべての step で、手数の上限を1つ上げます。上限を上げた探索はかなり遅くなることがあります。OFF に戻すと、元の上限を超えた値は上限まで下がります。",
   armPct: "ARMとpair数を調べ、スイッチした後に6手以内で DR になる確率が、この値以上のときだけスイッチします。ARM+pairを自分で選んで基準を作ることもできます（custom）。",
   rzpBy: "NISS before step を EO で決めます。EO length：EO がこの手数以下のときだけ使います。EO count：EO の設定（手数・NISS EO・F B）の範囲にある EO がこの数より少ないときだけ使います（Shiftable EO・EO-0s8d はそれぞれの数）。Now は入力中のスクランブルでの数です。",
@@ -8648,7 +8657,7 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 5;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, askRe:true, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    finLab:'finish', rzpLab:'rzp', shLab:'xs', drNoE:false, lower:false, cancelN:false, markSp:true,
                    famSub:true, famCF:true, xsStyle:'name',
                    axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
@@ -8662,14 +8671,14 @@ const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo 
 const PREF_PAGES = [['Names', 'Other names for DR-Xs, pseudo DR, Slice EO and misoriented Slice EO'],
                     ['Recon', 'How the recon is written: comments, move counts, lines, labels, layout'],
                     ['Display', 'Theme and sizes, Best solutions, (?) notes, cube net'],
-                    ['Search', 'Step limits +1']];
+                    ['Search', 'Step limits +1, asking to search again after a change']];
 const PREF_KEYS = {
   Names: ['nameXs', 'namePs', 'seoName', 'misName'],
   Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpComma', 'rzpLab', 'htrLine',
           'finLab', 'axEO', 'axWA', 'ax08', 'axSEO', 'axSH', 'axEOM', 'seoSlice', 'shAxW', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
   Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'helpOn', 'helpLang', 'net', 'faceCol'],
-  Search: ['limPlus'] };
+  Search: ['limPlus', 'askRe'] };
 // Recon samples for the Settings preview: one per kind of solution, each with the lines
 // the Recon settings act on (an RZP, a cancellation, an HTR split, a Slice EO, a Shiftable
 // EO, an EO-free RZP...), so every setting shows what it changes.  Lines are written as
@@ -8710,6 +8719,13 @@ function ReconPreview({ id, f }){
   return <pre className="prev">{reconText(reconSample(id), f)}</pre>;
 }
 // a group of settings on a Settings page
+// The Settings gear (the header button, and the way from a question to its setting)
+const GearIcon = ({ size = 20 }) => (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+  </svg>
+);
 const PSec = ({ title, children }) => (
   <section className="psec"><h4>{title}</h4><div className="psec-b">{children}</div></section>
 );
@@ -10061,8 +10077,10 @@ export default function DRFinderPlus(){
   const staleKey = JSON.stringify(staleOf) + '|' + resScr;
   const [noRe,setNoRe]=useState(null);
   // the per-result note stays only as a reminder after "No" (the dialog asks first)
-  const staleNote = noRe === staleKey;
-  const askNow = !busy && resScr === scr && Object.values(staleOf).some(Boolean) && noRe !== staleKey;
+  // with the question turned off (Settings > Search), the results stay and carry the note
+  const askOn = pref.askRe !== false;
+  const staleNote = noRe === staleKey || (!askOn && Object.values(staleOf).some(Boolean));
+  const askNow = askOn && !busy && resScr === scr && Object.values(staleOf).some(Boolean) && noRe !== staleKey;
   // shown once the settings have rested a moment, so moving a slider is not interrupted
   const setKey = askNow ? staleKey + '|' + JSON.stringify([drCover, limE, qtXs, xsFx, psSet, zcSet, qtZc]) : '';
   const [askK,setAskK]=useState('');
@@ -10248,11 +10266,8 @@ export default function DRFinderPlus(){
 
       <header className="top">
         <h1>DR finder Plus</h1>
-        <button type="button" className="ghost top-set" onClick={()=>{ setPrefPage(null); setOpenPref(true); }} aria-label="Settings" title="Settings">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
+        <button type="button" className="top-set" onClick={()=>{ setPrefPage(null); setOpenPref(true); }} aria-label="Settings" title="Settings">
+          <GearIcon/>
         </button>
       </header>
 
@@ -10493,13 +10508,16 @@ export default function DRFinderPlus(){
                options={[['opt','Best solutions'],['list','All results']]}/>
           {tab==='opt' && raw && <span className="note">{raw.list.length.toLocaleString()} DR states searched</span>}
         </div>
-        {askRe && (
+        {askRe && !openPref && (
           <div className="modal-bg mid" onClick={()=>setNoRe(staleKey)}>
             <div className="ask" role="alertdialog" aria-label="Search again" onClick={e=>e.stopPropagation()}>
               <p>Some results are from the old settings ({Object.entries(staleOf).filter(([, v]) => v)
                 .map(([k]) => nmT(({ dr:'DR', xs:'DR-Xs', ps:'pseudo DR', zc:'DR-0cXe' })[k])).join(', ')}).
                 Search them again?</p>
               <div className="ask-bt">
+                {/* to the setting that turns this question off (Settings > Search) */}
+                <button type="button" className="ask-set" aria-label="Settings: Ask to search again"
+                        title="Settings: Ask to search again" onClick={()=>{ setPrefPage('Search'); setOpenPref(true); }}><GearIcon size={18}/></button>
                 <button type="button" className="ghost" onClick={()=>setNoRe(staleKey)}>No</button>
                 <button type="button" className="go small" autoFocus onClick={()=>go(staleOf)}>Yes</button>
               </div>
@@ -10739,6 +10757,9 @@ export default function DRFinderPlus(){
             {prefPage === 'Search' && (<>
             <PSec title="Step limits">
               <Check on={!!pref.limPlus} onChange={v=>setPref({ limPlus: v })} help="limPlus">One more move on every step limit</Check>
+            </PSec>
+            <PSec title="After a change">
+              <Check on={pref.askRe !== false} onChange={v=>setPref({ askRe: v })} help="askRe">Ask to search again</Check>
             </PSec>
             </>)}
           </div>
