@@ -218,13 +218,14 @@
   .res-bar{display:flex;align-items:center;gap:.8rem;margin-bottom:.9rem;flex-wrap:wrap}
   .res-bar .seg{min-width:260px}
   .rcard{margin-bottom:1rem}
-  /* Best solutions in two columns when there is room (the page widens for it) */
+  /* Best solutions in two columns when there is room (the page widens for it): down the
+     left column first, broken where the halves are about even */
   .wrap.best2 .shell{max-width:1880px}
   .bgrid{container-type:inline-size}
   .bfam{display:contents}
   @container (min-width:900px){
-    .bgrid.two .bgrid-in{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.4rem;align-items:start}
-    .bgrid.two .bfam > :first-child{grid-column-start:1}
+    .bgrid.two .bgrid-in{column-count:2;column-gap:1.4rem}
+    .bgrid.two .rcard, .bgrid.two .empty{break-inside:avoid}
   }
   .rcard-hd{display:flex;align-items:baseline;gap:.7rem;margin-bottom:.15rem}
   .rcard-hd h2{font-size:.98rem;font-weight:600;margin:0}
