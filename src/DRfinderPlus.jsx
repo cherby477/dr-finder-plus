@@ -5492,7 +5492,7 @@ function feFinish(x, scramble, goal, fx = FX_DEF, qt = null, cap = Infinity){
       for(let q = 0; q < 8 && ok; q++) if(chk.cp[q] !== q || chk.co[q] !== 0) ok = false;
       if(!ok) continue;
       const drLen = reduce(x.nm.concat(fixN)).length + reduce(x.im.concat(fixI)).length;
-      best = { total: lin.length, lin, onI, fix: c.seq, drLen, axis: c.axis,
+      best = { total: lin.length, lin, onI, fix: c.seq, fix0: c.seq, drLen, axis: c.axis,
                sub: htrOf(drSt, c.axis), hf: { nm: hn, im: hi, fin: hfin, htr: r.htr } };
     }
   } };
@@ -5561,6 +5561,17 @@ function feFinish(x, scramble, goal, fx = FX_DEF, qt = null, cap = Infinity){
   x.__ff = best;
   delete x.__fp;
   return best;
+}
+
+// A finish kept from finishing settings at least as wide as these (fx and qt that allow
+// every fix and finish these do): being optimal among more, it is optimal among these too,
+// as long as these still allow it - its fix (as the pool had it, before an HTR move was
+// folded in) is among these fixes, and the quarter-turn cap of its DR is the same.
+function feStill(x, scramble, goal, fx, qt, qt0){
+  const f = x.__ff; if(!f) return false;
+  const P = fePool(x, scramble, goal, fx), fs = (f.fix0 || f.fix).join(' ');
+  const e = P.pool.find(e => e.onI === f.onI && e.c.axis === f.axis && e.c.seq.join(' ') === fs);
+  return !!e && S.qtCap(e.dom, qt) === S.qtCap(e.dom, qt0);
 }
 
 const PS_K = 4;
@@ -7451,7 +7462,7 @@ function run(scramble, opts){
 
   const G = typeof self!=='undefined' ? self : (typeof window!=='undefined' ? window : null);
   if(G) G.__DRCORE={eoCount:(scr,o)=>eoCount(C.applySeq(C.initState(),C.parseScramble(scr)),o),facelets:t=>C.faceletsOf(C.parseScramble(t)),frOf,FRS,randomScramble,randomState,armPairs,armSwitchOK,sub7Of,SUB7,ARM_RULES,run,fmt,AX,GOALS,WA_GROUPS,verbalise,feFinish,xsRead,XS_FE_TRIGGERS,XS_FE_CLASS,XS_DEF,LIMITS,TRIGGER_LABEL,TRIGGER_DRM,EOFREE,eofreeTail,eomLabel,
-    SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
+    SUBSETS,SUB_EDGES,SUB_DEF,SUB_MAX,subLimit,subCeil,pseudoRoute,zcRead,drKinds,psKinds,prefixKey,spanKeep,fePool,feStill,FX_DEF,buildCDist,zcPool,zcFinish,ZX_DEF,rowFinish,
     // the finish tables the page itself reads the DR rows with (about a second to build)
     warmFinish:()=>{ try{ S.htrFinish(S.toDomino(C.initState(), 0)); }catch(e){} },
     // the qt bounds (about 1.3 s), built apart so the page does not stall twice as long
@@ -7525,6 +7536,21 @@ function __drJob(A, op, a, prog){
       prog(null, 0.25 * (j + 1) / N);
     });
     rows.sort((u, v) => u.ord - v.ord);
+    // A finish made with other finishing settings (x.__ffK) comes only when those were at
+    // least as wide as these (a narrower slice fix or qt limit now; the page sees to that).
+    // One these settings still allow stays as it is (optimal among more, so among these);
+    // any other only tells that the row needs at least as many moves as it did.
+    if(a.key){
+      const picked = new Map(rows.map(r => [r.x, r.g]));
+      for(const g of gs) for(const x of a.lists[g]){
+        if(x.__ffK === undefined || x.__ffK === a.key || !x.__ff) continue;
+        let q0 = null; try{ q0 = JSON.parse(x.__ffK)[0]; }catch(e){}
+        if(picked.has(x) && A.feStill(x, a.scr, picked.get(x), fx, a.qt, q0)) continue;
+        const opt = x.__ffCap == null || x.__ff.total <= x.__ffCap;
+        x.__ffCap = opt ? x.__ff.total - 1 : x.__ffCap;
+        delete x.__ff;
+      }
+    }
     // Each way in needs its own best and every row of it up to that best + 1.  A finish
     // found within its cap (x.__ffCap) is the row's optimum; one found above it is only a
     // finish (the optimum is somewhere above the cap), and none at all means the row needs
@@ -7532,6 +7558,10 @@ function __drJob(A, op, a, prog){
     // one bound, the quickest); then each way in looks again at its rows that are not known
     // up to its own best + 1.
     const best = { s: Infinity, c: Infinity };
+    // finishes kept from the last time (the same finishing settings) bound each way's best
+    // from the start, so a change of reading (often a narrower one) finishes only the rows
+    // the new best + 1 needs, not every row again with no bound
+    for(const r of rows) if(r.x.__ff) for(const l of r.ln) best[l] = Math.min(best[l], r.x.__ff.total);
     const known = x => x.__ff && (x.__ffCap == null || x.__ff.total <= x.__ffCap) ? Infinity
                      : x.__ffCap != null ? x.__ffCap : -1;
     const fin = (r, cap, fr0, fr1) => {
@@ -7559,6 +7589,8 @@ function __drJob(A, op, a, prog){
       }
     }
     for(const r of rows){ delete r.x.__fp; if(r.x.__ff === undefined) r.x.__ff = null; }
+    // every row now holds what is known of it under these settings
+    if(a.key) for(const g of gs) for(const x of a.lists[g]) x.__ffK = a.key;
     prog(null, 1);
     return a.lists;
   }
@@ -8719,6 +8751,15 @@ function ReconPreview({ id, f }){
   return <pre className="prev">{reconText(reconSample(id), f)}</pre>;
 }
 // a group of settings on a Settings page
+// Is the finishing setting b at most as wide as a (every slice fix or DR step b allows, a
+// allows too)?  'none' is no limit; 'plus' counts from each side's own shortest (sep) or
+// from the shorter side's, which is never more.
+const fxNarrower = (a, b) => !!a && !!b && (a.mode === 'none' || (a.mode === b.mode &&
+  (b.mode === 'len' ? b.len <= a.len : b.mode === 'plus' ? b.plus <= a.plus && (a.sep || !b.sep) : false)));
+// ... and the qt limits b (by HTR subset: min qt, min qt + 2, no limit; null: none)
+const QT_RANK = v => v === 'min' ? 0 : v === 'p2' ? 1 : 2;
+const qtNarrower = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])]
+  .every(k => QT_RANK((b || {})[k]) <= QT_RANK((a || {})[k]));
 // The Settings gear (the header button, and the way from a question to its setting)
 const GearIcon = ({ size = 20 }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -9568,7 +9609,33 @@ export default function DRFinderPlus(){
         for(const k of keys) if(o[k] !== undefined) x[k] = o[k]; }
     };
     const xsKeep = part && res && res.__xsQt === JSON.stringify([qtXs, xsFx]);
+    // What each DR-Xs row knows of its finish goes along when it still holds: the finish of
+    // these very finishing settings (kept per setting on the row, __ffBy, so going back to
+    // a setting costs nothing), the last one's when the setting is the same, or one from
+    // wider settings (a narrower slice fix or qt limit now), which the worker checks.  Only
+    // a finish from other, not wider, settings is dropped.
+    const xsFK = JSON.stringify([qtXs, xsFx]);
+    const xsNar = new Map();
+    const xsWider = k => { if(!xsNar.has(k)){ let v = false;
+        try{ const [q, f] = JSON.parse(k); v = fxNarrower(f, xsFx) && qtNarrower(q, qtXs); }catch(e){}
+        xsNar.set(k, v); } return xsNar.get(k); };
+    const xsRow = ({ __ffBy, __fp, ...x }) => {
+      const c = __ffBy && __ffBy[xsFK];
+      if(c) return { ...x, __ff: c.ff, __ffCap: c.cap, __ffK: xsFK };
+      if(x.__ff === undefined && x.__ffCap === undefined) return x;
+      const k = x.__ffK !== undefined ? x.__ffK : res && res.__xsQt;    // (rows from before the tag)
+      if(k === xsFK || (k && xsWider(k))) return { ...x, __ffK: k };
+      const { __ff, __ffCap, __ffK, ...y } = x; return y;
+    };
     const zcKeep = part && res && res.__zcK === JSON.stringify([zcSet, zcFx, qtZc]);
+    // a DR-0cXe row's finishes are kept per setting too (__zfBy): going back to a setting
+    // takes them as they were
+    const zcFK = JSON.stringify([zcSet, zcFx, qtZc]);
+    const zcRow = ({ __zfBy, ...x }) => {
+      if(__zfBy && __zfBy[zcFK] !== undefined) return { ...x, __zf: __zfBy[zcFK] };
+      if(zcKeep) return x;
+      const { __zf, __zp, ...y } = x; return y;
+    };
     const oldRaw = part ? raw : null;
     // like DR: a family is searched only when one of its ways in (its EO-like steps) is on
     const XS = fin ? (fin.xs ? ['fe1s','fe2s','fe3s'].filter(g => out[g]) : [])
@@ -9580,7 +9647,12 @@ export default function DRFinderPlus(){
     const jobs = [];
     if(fin){
       if(XS.length) jobs.push({ k:'feFin', w:4 });
-      if(fin.ps && out.pseudo) jobs.push({ k:'psRoute', w:1 });
+      if(fin.ps && out.pseudo){
+        // a setting met before (since this pseudo DR search) takes its route as it was
+        const hit = out.pseudo.routeBy && out.pseudo.routeBy[JSON.stringify(psSet)];
+        if(hit){ out.pseudo = { ...out.pseudo, route: hit }; setRes({ ...out }); }
+        else jobs.push({ k:'psRoute', w:1 });
+      }
       if(ZC.length) jobs.push({ k:'zcFin', w:2 });
       if(!jobs.length) return;
     } else {
@@ -9647,36 +9719,43 @@ export default function DRFinderPlus(){
                                        ps:psSet, feMax: 0 },
                                      l => { setBusy(l); }, inJob);
             out['__d_' + j.g] = limE[j.g];                    // how deep this family was searched
+            // the pseudo DR route of this search, kept by its setting (a new search starts over)
+            if(j.g === 'pseudo' && out.pseudo && out.pseudo.route && out.pseudo.route.key)
+              out.pseudo = { ...out.pseudo, routeBy: { [out.pseudo.route.key]: out.pseudo.route } };
             if(part && res && res[j.g]){
-              if(XS.includes(j.g) && xsKeep) carry(res[j.g].list, out[j.g].list, ['__ff', '__fp', '__ffCap']);
-              if(ZC.includes(j.g) && zcKeep) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp']);
+              if(XS.includes(j.g)) carry(res[j.g].list, out[j.g].list, ['__ff', '__ffCap', '__ffK', '__ffBy']);
+              if(ZC.includes(j.g)) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp', '__zfBy']);
             }
             setRes({...out});
           } else if(j.k === 'psRoute'){
             setBusy('finishing pseudo DR');
             const route = await call('psRoute', { scr: scr0, list: out.pseudo.list, ps: psSet },
                                      l => { setBusy(l); }, inJob);
-            out.pseudo = { ...out.pseudo, route };
+            out.pseudo = { ...out.pseudo, route,
+                           routeBy: { ...(out.pseudo.routeBy || {}), ...(route && route.key ? { [route.key]: route } : {}) } };
             setRes({...out});
           } else if(j.k === 'zcFin'){
             setBusy('finishing DR-0cXe');
             const fin = await call('zcFin', { scr: scr0, max: Infinity, set: zcSet, fx: zcFx, qt: qtZc,
                                        lim: Object.fromEntries(ZC.map(g => [g, lim[g]])),
                                        // a finish kept from the last time would be reused as it is
-                                       lists: Object.fromEntries(ZC.map(g => [g, zcKeep ? out[g].list
-                                         : out[g].list.map(({ __zf, __zp, ...x }) => x)])) },
+                                       lists: Object.fromEntries(ZC.map(g => [g, out[g].list.map(zcRow)])) },
                                      l => { setBusy(l); }, inJob);
-            for(const g of ZC) out[g] = { ...out[g], list: fin[g] };
+            for(const g of ZC){ const old = out[g].list;
+              out[g] = { ...out[g], list: fin[g].map((x, i) => x.__zf === undefined ? x
+                : { ...x, __zfBy: { ...((old[i] && old[i].__zfBy) || {}), [zcFK]: x.__zf } }) }; }
             out.__zcK = JSON.stringify([zcSet, zcFx, qtZc]);
             setRes({...out});
           } else {
             // slice fix and finish for the shortest FE_FIN_MAX rows of each DR-Xs family
             setBusy('finishing DR-Xs');
-            const fin = await call('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx,
-                                       lists: Object.fromEntries(XS.map(g => [g, xsKeep ? out[g].list
-                                         : out[g].list.map(({ __ff, __fp, __ffCap, ...x }) => x)])) },
+            const fin = await call('feFin', { scr: scr0, max: FE_FIN_MAX, xs: xsSet, qt: qtXs, fx: xsFx, key: xsFK,
+                                       lists: Object.fromEntries(XS.map(g => [g, out[g].list.map(xsRow)])) },
                                      l => { setBusy(l); }, inJob);
-            for(const g of XS) out[g] = { ...out[g], list: fin[g] };
+            // the rows come back in order; each keeps what it knows under these settings
+            for(const g of XS){ const old = out[g].list;
+              out[g] = { ...out[g], list: fin[g].map((x, i) => (x.__ff === undefined && x.__ffCap === undefined) ? x
+                : { ...x, __ffBy: { ...((old[i] && old[i].__ffBy) || {}), [xsFK]: { ff: x.__ff, cap: x.__ffCap } } }) }; }
             out.__xsQt = JSON.stringify([qtXs, xsFx]);
             out.__xsK = JSON.stringify([xsSet, qtXs, xsFx]);
             out.__xsCo = JSON.stringify({ ...xsSet.co, all: !xsSet.on && !xsSet.co.on });

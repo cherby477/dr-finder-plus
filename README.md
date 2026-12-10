@@ -57,7 +57,7 @@ The (?) buttons next to some settings explain them in more detail.
 - Everything inside the settings is searched; nothing is cut by time or by a number of rows. Past the DR limit (the default 4a1,4e limit of 12), the DR is searched from the EO, wrong-axis EO and EOM starts.
 - The pseudo DR finish turns the pseudo DR into a DR with up to 4 layer moves, then finishes optimally.
 - DR is searched first; the other families start when it is done. They run in Web Workers, one per family lane (DR-Xs, pseudo DR, DR-0cXe) when the device has the cores for it, so those lanes run side by side.
-- Changing how the results are read or finished (RZP, NISS, triggers, Slice EO and so on) finishes them again by itself, without a new search. Only a wider search range asks to search again. The question can be turned off in Settings > Search (Ask to search again); the gear in the question opens that setting. With it off, the results stay and are marked "Settings changed since the search."
+- Changing how the results are read or finished (RZP, NISS, triggers, Slice EO and so on) finishes them again by itself, without a new search. What is already worked out is reused: a narrower setting mostly needs nothing new (only rows that can now be the best are finished), and going back to a setting used since the search takes its results as they were. Only a wider search range asks to search again. The question can be turned off in Settings > Search (Ask to search again); the gear in the question opens that setting. With it off, the results stay and are marked "Settings changed since the search."
 - A search with long limits can take tens of seconds. You can stop it at any time; the results found so far stay.
 
 ## Source and build
