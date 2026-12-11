@@ -9223,9 +9223,6 @@ export default function DRFinderPlus(){
   // at that many pairs or more), or -1 for never.  The search takes it as the keys
   // "class|ARM|pairs" that switch.
   const [armThr,setArmThr]=useState({});
-  const armSet = useMemo(() => { const o = [];
-    for(const [k, n] of Object.entries(armThr)) if(n >= 0) for(let p = n; p <= 12; p++) o.push(k + '|' + p);
-    return o; }, [armThr]);
   // the thresholds that follow a rule: the fewest pairs from which every (ARM, pairs) of
   // the table, up to the most pairs, passes it
   const thrOf = pass => { if(!A) return {};
@@ -9236,6 +9233,13 @@ export default function DRFinderPlus(){
       let n = -1; for(const p of ps){ if(pass(ka + '|' + p)) n = p; else break; }
       o[ka] = n; }
     return o; };
+  // the custom rule's default (nothing set yet): the sub-7 rate rule at 30 %
+  const armThr30 = useMemo(() => !A ? {} : thrOf(k => { const [cls, arm, pr] = k.split('|');
+    return A.armSwitchOK(cls, { c: +arm[0], e: +arm[1], p: +pr }, 'sub7', 30); }), [A]);
+  const armThrE = Object.keys(armThr).length ? armThr : armThr30;
+  const armSet = useMemo(() => { const o = [];
+    for(const [k, n] of Object.entries(armThrE)) if(n >= 0) for(let p = n; p <= 12; p++) o.push(k + '|' + p);
+    return o; }, [armThrE]);
   // a custom-rule chip being dragged: its key, where it started, how far it has moved, the row under it
   const [armDrag,setArmDrag]=useState(null);
   // default trigger set: every group up to and including 'R U2 F2 R'
@@ -11053,10 +11057,8 @@ export default function DRFinderPlus(){
             <Check on={armSw} onChange={setArmSw} help="armSw">Switch by ARM + pairs</Check>
             <div className={'prow' + (armSw ? '' : ' dis')}><span>Rule</span>
               <Seg small value={armMode} options={[['sub7','sub-7 rate'],['table','table'],['custom','custom']]}
-                   onChange={m => { if(m === 'custom' && !Object.keys(armThr).length && A){
-                       // start the custom rule from the rule shown now
-                       setArmThr(thrOf(k => { const [cls, arm, pr] = k.split('|');
-                         return A.armSwitchOK(cls, { c: +arm[0], e: +arm[1], p: +pr }, armMode, armPct); })); }
+                   onChange={m => { if(m === 'custom' && !Object.keys(armThr).length && A)
+                       setArmThr(armThr30);          // the custom rule starts from sub-7 rate 30 %
                      setArmMode(m); }}/></div>
             <div className={'prow' + (armSw && armMode === 'sub7' ? '' : ' dis')}><span className="chk-l"><span>Sub-7 at least</span><Help k="armPct" name="Sub-7 at least"/></span>
               <span className="zrow">
@@ -11082,9 +11084,9 @@ export default function DRFinderPlus(){
               // or more), or in "never" below 0 pairs; it is dragged to another row to change it
               const arms = [...new Set(cells.map(c => c.arm))]
                 .sort((x, y) => Math.max(...cells.filter(c => c.arm === y).map(c => c.v)) - Math.max(...cells.filter(c => c.arm === x).map(c => c.v)));
-              const thr = arm => { const n = armThr[cls + '|' + arm]; return n == null ? -1 : n; };
+              const thr = arm => { const n = armThrE[cls + '|' + arm]; return n == null ? -1 : n; };
               const rows = [...pairs, -1];
-              const setThr = (arm, n) => setArmThr(o => ({ ...o, [cls + '|' + arm]: n }));
+              const setThr = (arm, n) => setArmThr(o => ({ ...(Object.keys(o).length ? o : armThr30), [cls + '|' + arm]: n }));
               // the row under the pointer (the dragged chip itself sits under it, so look through it)
               const rowAt = e => { const td = document.elementsFromPoint(e.clientX, e.clientY)
                   .find(el => el.matches && el.matches('td[data-thr]'));
