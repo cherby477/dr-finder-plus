@@ -3928,9 +3928,12 @@ const EOFREE = [
   { rzp:"4c4e 3fd", tw:"2+2", fb:"1s3d", rl:"1s5d", ev:10.62, t:["R L F R", "R L F' R"] },
 ];
 
+// every written form of a row's triggers (all orientations and mirrors, and the orders
+// of commuting moves) -> the row; EOFREE_ROWS_OF keeps every row a form belongs to
+const EOFREE_ROWS_OF = new Map();
 const EOFREE_SET = (() => {
   const set = new Map();
-  for(const row of EOFREE) for(const t of row.t){
+  EOFREE.forEach((row, i) => { for(const t of row.t){
     const base = t.split(' ');
     for(const sy of SYMS){
       const mv = base.map(m => {
@@ -3938,9 +3941,13 @@ const EOFREE_SET = (() => {
         if(sy.mirror && amt !== 2) amt = 4 - amt;
         return C.mkMove(sy.map[m[0]], amt);
       });
-      for(const f of commutedForms(mv)) set.set(f, row);
+      for(const f of commutedForms(mv)){
+        set.set(f, row);
+        if(!EOFREE_ROWS_OF.has(f)) EOFREE_ROWS_OF.set(f, new Set());
+        EOFREE_ROWS_OF.get(f).add(i);
+      }
     }
-  }
+  } });
   return set;
 })();
 // label pair -> row indices, so a lookup does not rescan the table
@@ -3956,11 +3963,12 @@ const EOFREE_BY_PAIR = (() => {
 })();
 // Several rows share one EO label pair, so the DR class the cube shows at the RZP
 // ('3c2e', read with C.drm) picks the row; without a class the first enabled row is used.
-function eofreeRow(a1, a2, enabled, cls){
+// only: the rows whose triggers the solution really ends with (null: any row)
+function eofreeRow(a1, a2, enabled, cls, only = null){
   const hits = EOFREE_BY_PAIR.get(a1 + '|' + a2);
   if(!hits) return -1;
   for(const i of hits)
-    if((!enabled || enabled[i]) && (!cls || (/fs/.test(cls) ? efFull(EOFREE[i].rzp) === cls
+    if((!enabled || enabled[i]) && (!only || only.has(i)) && (!cls || (/fs/.test(cls) ? efFull(EOFREE[i].rzp) === cls
                                                              : EOFREE[i].rzp.split(' ')[0] === cls))) return i;
   return -1;
 }
@@ -3969,8 +3977,10 @@ const EOFREE_LEN = [...new Set(EOFREE.flatMap(r => r.t.map(t => t.split(' ').len
 function eofreeTail(seq, enabled){
   for(const L of EOFREE_LEN){
     if(L > seq.length) continue;
-    const row = EOFREE_SET.get(seq.slice(seq.length - L).join(' '));
-    if(row && (!enabled || enabled[EOFREE.indexOf(row)])) return { len: L, row };
+    // a form can belong to several rows: the first one turned on
+    const rows = EOFREE_ROWS_OF.get(seq.slice(seq.length - L).join(' '));
+    const i = rows ? [...rows].sort((u, v) => u - v).find(i => !enabled || enabled[i]) : undefined;
+    if(i !== undefined) return { len: L, row: EOFREE[i] };
   }
   return null;
 }
@@ -4493,7 +4503,10 @@ function route(nm, im, drAxis, lim, X0){
                 C.applySeq(X0, nm.slice(0, i)));
     // The trigger sits at the end; between the RZP and the trigger only DR moves may
     // appear, so the RZP is the last quarter turn off the DR axis before the trigger.
-    // Try each trigger length and keep the first whose label pair names a table row.
+    // Try each trigger length and keep the first whose label pair names a table row - a
+    // row whose triggers (one of them, as written in the table, in any orientation) are
+    // the moves the side really ends with, and that is turned on in the settings.  The
+    // cube alone is not enough: another ending can leave the same labels and class.
     const lastOff = (seq, upto) => {
       for(let k = upto - 1; k >= 0; k--){
         const m = seq[k];
@@ -4511,13 +4524,15 @@ function route(nm, im, drAxis, lim, X0){
         const endN = nm.length, endI = im.length;
         if((side ? endI : endN) < tl) continue;
         const cutN = side ? endN : endN - tl, cutI = side ? endI - tl : endI;
+        const only = EOFREE_ROWS_OF.get((side ? im.slice(cutI) : nm.slice(cutN)).join(' '));
+        if(!only) continue;
         const pos = [lastOff(nm, cutN), lastOff(im, cutI)];
         if(pos[0] + pos[1] >= total) continue;
         const sAt = stateAt(pos[0], pos[1]), sT = side ? S.invert(sAt) : sAt;
         const lab = [eomLabel(sT, perp2[0], drAxis), eomLabel(sT, perp2[1], drAxis)];
         // the whole RZP class, fs and fd included (both NISS and axis invariant)
         const m = C.drm(sAt, drAxis);
-        const ri = eofreeRow(lab[0], lab[1], L.efTrg, m.c + 'c' + m.e + 'e ' + efFsFd(sAt, drAxis));
+        const ri = eofreeRow(lab[0], lab[1], L.efTrg, m.c + 'c' + m.e + 'e ' + efFsFd(sAt, drAxis), only);
         if(ri >= 0) found = { row: EOFREE[ri], pos, len: pos[0] + pos[1], side, lab };
       }
     if(found && (SF || found.len <= L.efRzp) && drFits(found.len)){
@@ -6945,7 +6960,7 @@ function verbalise(list, lim, scramble){
     }
     const d0 = describe(x.nm, x.im, x.axis, L2, x.htr, X0);
     if(!d0) continue;
-    pend.push({ x, d0 });
+    pend.push({ x, d0, L2 });
   }
   // lim.span: of the DRs read from one RZP (the same moves on each side before the DR
   // line, in the same route), keep only those up to the shortest + span moves
@@ -7035,6 +7050,34 @@ function verbalise(list, lim, scramble){
     return (t.v = { en: t.en, ei: t.ei, hf, tot, qt, flips: t.flips, lin: {} });
   };
   const grpOf = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : 'edh';
+  // A twin that changes letters at the end of a side may change the trigger written there
+  // (B D2 F -> B D2 F', or D R -> D R': a trigger not turned on in the settings).  Such a
+  // twin keeps its moves (the same solution, the same count), but its changed letters are
+  // not written into the stages: the stages print the row's own moves - the trigger as
+  // read - and the half turns open the finish on that side, cancelling into the trigger's
+  // last move.  A twin whose written solution still reads in the same route under the
+  // same settings is written with its letters changed, as before.
+  // Per side: the changed letters of a side are moved into the finish only when the
+  // written solution does not read otherwise; the fewest sides moved (normal side first).
+  // Moving both always reads (the row's own reading).  Returns 0 (none), 1 (normal side),
+  // 2 (inverse side) or 3 (both).
+  const twToFin = (e, t) => {
+    if(!t.en.length && !t.ei.length) return 0;
+    const m = e.tf || (e.tf = new Map());
+    if(!m.has(t)){
+      const reads = (nm, im) => { const d = describe(nm, im, e.x.axis, e.L2 || lim, e.x.htr, X0);
+                                  return !!d && grpOf(d.kind) === grpOf(e.d0.kind); };
+      let mode = 3;
+      for(const k of [0, 1, 2]){
+        if((k & 1) && !t.en.length) continue;
+        if((k & 2) && !t.ei.length) continue;
+        if(reads(k & 1 ? e.x.nm : t.nm2, k & 2 ? e.x.im : t.im2)){ mode = k; break; }
+      }
+      m.set(t, mode);
+    }
+    return m.get(t);
+  };
+  const nMoved = k => (k & 1) + (k >> 1 & 1);
   // DR-breaking finishes can beat the DR-move bound, so with them on, rows up to BRK_SL
   // moves past what can show are still looked at
   const BON = lim.brk && (lim.brk.h1 || lim.brk.ax || lim.brk.h2) ? lim.brk : null;
@@ -7074,12 +7117,13 @@ function verbalise(list, lim, scramble){
     const vs = [];
     for(const t of e.tw){
       if(t.fl === undefined || t.fl < 0 || (!lim.allFinish && loT(t) - BSL > e.hi)) continue;
-      if(loT(t) <= e.hi){ const v = exact(e.x, t); if(v) vs.push(v); }
+      if(loT(t) <= e.hi){ const v = exact(e.x, t); if(v) vs.push({ ...v, toFin: twToFin(e, t) }); }
     }
     // ties: fewer quarter turns in the finish, the shorter HTR, the finish that needs no
     // cancellation, then fewer changed letters
     const fLen = v => v.hf.nm.length + v.hf.im.length + v.hf.fin.length;
-    vs.sort((u, v) => u.tot - v.tot || (u.wx || 0) - (v.wx || 0) || u.qt - v.qt || u.hf.htr - v.hf.htr || fLen(u) - fLen(v) || u.flips - v.flips);
+    vs.sort((u, v) => u.tot - v.tot || (u.wx || 0) - (v.wx || 0) || u.qt - v.qt || nMoved(u.toFin) - nMoved(v.toFin)
+                   || u.hf.htr - v.hf.htr || fLen(u) - fLen(v) || u.flips - v.flips);
     if(!vs.length) continue;
     const n0 = out.length;
     const tot = emitOne(e.x, e.d0, vs[0]);
@@ -7105,6 +7149,7 @@ function verbalise(list, lim, scramble){
       // total (checked below) is what has to fit
       const cap = Math.min(t.fl !== undefined && t.fl >= 0 ? t.fl + 1 : 22, lim2 - D(t) + 2, 22);
       if(cap < 5) continue;
+      if(twToFin(e, t)) continue;            // (a breaking finish is written as it is found)
       const b = brkFinish(X0, t.nm2, t.im2, t.dom, e.x.axis, cap, BON, 1500, t.qc);
       if(!b || b.lin.length > lim2) continue;
       const v = { en: t.en, ei: t.ei, tot: b.lin.length, qt: b.qt, flips: t.flips, lin: {},
@@ -7121,7 +7166,7 @@ function verbalise(list, lim, scramble){
         if(cap < 0) continue;
         if(t.fl === undefined || (t.fl < 0 && t.flCap < cap)){ t.fl = S.finishLen(t.dom, cap, t.qc); t.flCap = cap; }
         if(t.fl < 0 || D(t) + t.fl > bv.tot + 2) continue;
-        const v = exact(e.x, t);
+        const v0 = exact(e.x, t), v = v0 && { ...v0, toFin: twToFin(e, t) };
         if(v && v.tot <= bv.tot && (!alt || v.tot < alt.tot || (v.tot === alt.tot && v.qt < alt.qt))) alt = v;
       }
       if(alt) bv = alt;
@@ -7165,9 +7210,14 @@ function verbalise(list, lim, scramble){
       return out;
     };
     const d = { ...d0, lines };
-    const dn = V.en.length ? editIn(d0.nm, V.en, false) : d0.nm;
-    const di = V.ei.length ? editIn(d0.im, V.ei, true) : d0.im;
-    const hf = V.hf;
+    // (toFin: the stages keep the row's own letters, and each changed face's half turn
+    // opens the finish on its side instead - the same moves, see twToFin)
+    const mvN = !!(V.toFin & 1), mvI = !!(V.toFin & 2);
+    const dn = V.en.length && !mvN ? editIn(d0.nm, V.en, false) : d0.nm;
+    const di = V.ei.length && !mvI ? editIn(d0.im, V.ei, true) : d0.im;
+    const half = ed => ed.map(({ f }) => C.mkMove(f, 2));
+    const hf = V.toFin ? { ...V.hf, nm: (mvN ? half(V.en) : []).concat(V.hf.nm),
+                                    im: (mvI ? half(V.ei) : []).concat(V.hf.im) } : V.hf;
     // linear solution: DR normal moves, HTR normal moves, the finish, then the inverse
     // side read backwards (HTR inverse moves first, DR inverse moves last)
     const fin = hf.nm.concat(hf.fin, C.invertSeq(hf.im));
@@ -7194,8 +7244,13 @@ function verbalise(list, lim, scramble){
     const key = d.lines.map(l => l[0]).join('|') + '|' + finText;
     if(seenTxt.has(key)) return;
     seenTxt.add(key);
+    // the HTR line's moves, with what cancels into the DR line's last moves taken off (a
+    // twin whose half turn opens the finish, see twToFin), as psTail counts them
+    const htrAdd = hf.brk ? fw.htrLen
+      : reduce(dn.concat(fw.htrN || [])).length + reduce(di.concat(fw.htrI || [])).length
+        - reduce(dn).length - reduce(di).length;
     out.push({ ...x, nm: dn, im: di, seq: dn.concat(di), lines: d.lines, kind: d.kind,
-               fin, finText, htrText: fw.htrText, restText: fw.restText, htrMoves: fw.htrLen,
+               fin, finText, htrText: fw.htrText, restText: fw.restText, htrMoves: htrAdd,
                htrLen: hf.htr, total: lin.length, lin,
                ...(hf.brk ? { brk: hf.brk.type,
                               brkRows: brkRowsOf(hf.brk.rows, d.lines[d.lines.length - 1][2], lin.length) } : {}) });
