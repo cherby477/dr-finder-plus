@@ -9372,6 +9372,9 @@ export default function DRFinderPlus(){
   const [res,setRes]=useState(null), [raw,setRaw]=useState(null);
   // the scramble the stored results belong to, so a new one can clear them
   const [resScr,setResScr]=useState('');
+  // the same scramble, spaces aside: the results still belong to the box
+  const normScr = t => (t || '').trim().replace(/\s+/g, ' ');
+  const sameScr = !!resScr && normScr(resScr) === normScr(scr);
   const prefR = { ...pref, scr: resScr };   // the recon settings, with the scramble of the results
   const [openOpt,setOpenOpt]=useState({}), [openPlus,setOpenPlus]=useState({});
   const [sort,setSort]=useState('len'), [side,setSide]=useState('all'), [axf,setAxf]=useState('all');
@@ -9584,6 +9587,9 @@ export default function DRFinderPlus(){
     wait().catch(() => scrMake().then(t => t && setScr(t))).catch(() => {}).finally(() => setRndBusy(false));
   };
   const stop = () => { stopRef.current = true; stopEngine(); };
+  // Each search has a number; results reach the page only from the latest one, so a search
+  // still running when the scramble changes cannot put its results back (see below)
+  const genRef = useRef(0);
   // only: { dr, xs, ps, zc } - search again just those parts, for the scramble of the
   // results now shown, keeping the rest (the settings changed after the search)
   // only: the parts to search again (after the dialog); only.fin: finish again only, with
@@ -9597,6 +9603,7 @@ export default function DRFinderPlus(){
     if(!scr0.trim()){ setErr('Enter a scramble.'); return; }
     if(!part) histAdd(scr0);
     const useNiss = drNiss;
+    const gen = ++genRef.current, live = () => genRef.current === gen;
     if(part){ if(only.dr) setRaw(null); }
     else { setRes(null); setRaw(null); setResScr(scr); }
     const out = part ? { ...(res || {}) } : {};
@@ -9652,7 +9659,7 @@ export default function DRFinderPlus(){
       if(fin.ps && out.pseudo){
         // a setting met before (since this pseudo DR search) takes its route as it was
         const hit = out.pseudo.routeBy && out.pseudo.routeBy[JSON.stringify(psSet)];
-        if(hit){ out.pseudo = { ...out.pseudo, route: hit }; setRes({ ...out }); }
+        if(hit){ out.pseudo = { ...out.pseudo, route: hit }; if(live()) setRes({ ...out }); }
         else jobs.push({ k:'psRoute', w:1 });
       }
       if(ZC.length) jobs.push({ k:'zcFin', w:2 });
@@ -9712,7 +9719,7 @@ export default function DRFinderPlus(){
             // over once, after the last axis: each hand-over reads the whole list again on the
             // page, which held the page for seconds on scrambles with very many DRs
             if(!(jobs[ji + 1] && jobs[ji + 1].k === 'DR')){
-              setRaw({ list: parts.slice(), scramble: scr0, cover: drCover }); parts.__set = true; }
+              if(live()) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover }); parts.__set = true; }
           } else if(j.k === 'fam'){
             setBusy('searching ' + LABEL[j.g]);
             await new Promise(r => setTimeout(r, 20));
@@ -9728,14 +9735,14 @@ export default function DRFinderPlus(){
               if(XS.includes(j.g)) carry(res[j.g].list, out[j.g].list, ['__ff', '__ffCap', '__ffK', '__ffBy']);
               if(ZC.includes(j.g)) carry(res[j.g].list, out[j.g].list, ['__zf', '__zp', '__zfBy']);
             }
-            setRes({...out});
+            if(live()) setRes({...out});
           } else if(j.k === 'psRoute'){
             setBusy('finishing pseudo DR');
             const route = await call('psRoute', { scr: scr0, list: out.pseudo.list, ps: psSet },
                                      l => { setBusy(l); }, inJob);
             out.pseudo = { ...out.pseudo, route,
                            routeBy: { ...(out.pseudo.routeBy || {}), ...(route && route.key ? { [route.key]: route } : {}) } };
-            setRes({...out});
+            if(live()) setRes({...out});
           } else if(j.k === 'zcFin'){
             setBusy('finishing DR-0cXe');
             const fin = await call('zcFin', { scr: scr0, max: Infinity, set: zcSet, fx: zcFx, qt: qtZc,
@@ -9747,7 +9754,7 @@ export default function DRFinderPlus(){
               out[g] = { ...out[g], list: fin[g].map((x, i) => x.__zf === undefined ? x
                 : { ...x, __zfBy: { ...((old[i] && old[i].__zfBy) || {}), [zcFK]: x.__zf } }) }; }
             out.__zcK = JSON.stringify([zcSet, zcFx, qtZc]);
-            setRes({...out});
+            if(live()) setRes({...out});
           } else {
             // slice fix and finish for the shortest FE_FIN_MAX rows of each DR-Xs family
             setBusy('finishing DR-Xs');
@@ -9761,7 +9768,7 @@ export default function DRFinderPlus(){
             out.__xsQt = JSON.stringify([qtXs, xsFx]);
             out.__xsK = JSON.stringify([xsSet, qtXs, xsFx]);
             out.__xsCo = JSON.stringify({ ...xsSet.co, all: !xsSet.on && !xsSet.co.on });
-            setRes({...out});
+            if(live()) setRes({...out});
           }
         }catch(e){ if(!failed){ failed = true; fail(e); } return; }
         fr[ji] = 1; bar();
@@ -9774,7 +9781,7 @@ export default function DRFinderPlus(){
     if(!stopRef.current && !failed) await Promise.all([...laneJobs.entries()].map(runLane));
     if(stopRef.current){
       // stopped between the DR axes: what was found so far is still shown
-      if(parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
+      if(live() && parts.length && !parts.__set) setRaw({ list: parts.slice(), scramble: scr0, cover: drCover });
       setBusy(''); setPct(0); return; }
     if(failed) return;
     setPct(100);
@@ -10052,7 +10059,7 @@ export default function DRFinderPlus(){
     const edgesOf = {}; for(const x of every) if(x.subset && x.htrE != null) (edgesOf[x.subset] = edgesOf[x.subset] || new Set()).add(x.htrE);
     const n = show[name] || 40;
     // has this family been searched for the scramble now in the box?
-    const searched = resScr === scr && goals.some(g =>
+    const searched = sameScr && goals.some(g =>
       g === 'DR' ? !!raw : !!(res && res[g]));
     return (
       <div>
@@ -10157,11 +10164,21 @@ export default function DRFinderPlus(){
                     zc: ZCG.some(deeper) || (zcOnR && ZCG.some(notRun)) };
   const staleKey = JSON.stringify(staleOf) + '|' + resScr;
   const [noRe,setNoRe]=useState(null);
+  // A new scramble clears every result (all families, All results, opened rows); a search
+  // still running is stopped, and its results are no longer taken.  Only spaces differ: kept.
+  useEffect(() => {
+    if(!resScr || sameScr) return;
+    genRef.current++;
+    if(busy) stop();
+    setRes(null); setRaw(null); setResScr('');
+    setPick(null); setRowRes({}); setNoRe(null);
+    setOpenOpt({}); setOpenPlus({}); setShow({}); setErr('');
+  }, [scr]);
   // the per-result note stays only as a reminder after "No" (the dialog asks first)
   // with the question turned off (Settings > Search), the results stay and carry the note
   const askOn = pref.askRe !== false;
   const staleNote = noRe === staleKey || (!askOn && Object.values(staleOf).some(Boolean));
-  const askNow = askOn && !busy && resScr === scr && Object.values(staleOf).some(Boolean) && noRe !== staleKey;
+  const askNow = askOn && !busy && sameScr && Object.values(staleOf).some(Boolean) && noRe !== staleKey;
   // shown once the settings have rested a moment, so moving a slider is not interrupted
   const setKey = askNow ? staleKey + '|' + JSON.stringify([drCover, limE, qtXs, xsFx, psSet, zcSet, qtZc]) : '';
   const [askK,setAskK]=useState('');
@@ -10176,7 +10193,7 @@ export default function DRFinderPlus(){
   const xsRefin = !!res && res.__xsK !== undefined && res.__xsK !== xsFinK && !staleOf.xs && (xsOnR || xsCoOn);
   const zcRefin = !!res && res.__zcK !== undefined && res.__zcK !== zcFinK && !staleOf.zc && zcOnR;
   const psRefin = psStale && !staleOf.ps && on.pseudo && !!(res && res.pseudo);
-  const refinKey = !busy && resScr === scr && (xsRefin || zcRefin || psRefin)
+  const refinKey = !busy && sameScr && (xsRefin || zcRefin || psRefin)
     ? JSON.stringify([xsRefin && xsFinK, zcRefin && zcFinK, psRefin && JSON.stringify(psSet)]) : '';
   useEffect(() => { if(!refinKey) return;
     const t = setTimeout(() => go({ fin: { xs: xsRefin, zc: zcRefin, ps: psRefin } }), 700);
@@ -10194,20 +10211,20 @@ export default function DRFinderPlus(){
   // out, written as stages like the other routes, best total first
   const XS_GOALS = ['fe1s', 'fe2s', 'fe3s'];
   const xsOn = XS_GOALS.some(g => on[g]);
-  const xsSearched = resScr === scr && XS_GOALS.some(g => on[g] && res && res[g]);
+  const xsSearched = sameScr && XS_GOALS.some(g => on[g] && res && res[g]);
   // the finishes come in one job after the searches; until then a row has no __ff at all
   const xsFinished = xsSearched && XS_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__ff !== undefined));
   // DR-0cXe has no finish here, so its best is the shortest state
   const ZC_GOALS = ['0c2e', '0c4e', '0c8e'];
   const zcOn = ZC_GOALS.some(g => on[g]);
-  const zcSearched = resScr === scr && ZC_GOALS.some(g => on[g] && res && res[g]);
-  const zcDone = resScr === scr && ZC_GOALS.every(g => !on[g] || (res && res[g]));
+  const zcSearched = sameScr && ZC_GOALS.some(g => on[g] && res && res[g]);
+  const zcDone = sameScr && ZC_GOALS.every(g => !on[g] || (res && res[g]));
   // with the route on, the EO / Shiftable EO -> DR-0cXe reading of each row, best first
   // the stickers of the scramble typed in, for the cube net
   const netFl = useMemo(() => { try{ return A && pref.net ? A.facelets(scr) : null; }catch(e){ return null; } }, [A, scr, pref.net]);
   // each way in (EO, Shiftable EO) on its own: { e: group, s: group }
   const zcRoute = useMemo(() => {
-    if(!A || !res || !zcOnR || resScr !== scr) return null;
+    if(!A || !res || !zcOnR || !sameScr) return null;
     const out = {};
     // only the rows with a finish (DR step + optimal finish): none until the finishing has run
     const fin = ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
