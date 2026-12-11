@@ -759,13 +759,16 @@ function finWithin(z, r){ const [a,b,c]=fdCoords(z); return finH(a,b,c)<=r; }
 // after a search that found none, -(lower bound + 1).  The same DR states come up again
 // and again (other fixes, other rows, other twins), and most searches only show that
 // nothing fits under a bound, which the next search can start from.
-const FLC=new Map();
+// The maps of all the qt caps together are kept to FLC_MAX states (about 100 MB): each
+// cap had its own bound before, and with many caps and many searches the worker grew
+// to gigabytes.  Clearing only costs time.
+const FLC=new Map(), FLC_MAX=1500000; let FLC_N=0;
 function finishLen(dom, maxDepth=20, qcap=Infinity){
   const F=buildFinish(); buildFX();
   const QC=qcap<99; if(QC){ buildQL(); buildQD(); }
   const [a0,b0,c0]=fdCoords(dom);
+  if(FLC_N>FLC_MAX){ FLC.clear(); FLC_N=0; }
   let M=FLC.get(qcap); if(!M){ M=new Map(); FLC.set(qcap,M); }
-  if(M.size>3000000) M.clear();
   const key=(a0*40320+b0)*24+c0, known=M.get(key);
   let lbK=0;
   if(known!==undefined){ if(known>=0) return known<=maxDepth?known:-1; lbK=-known-1; if(lbK>maxDepth) return -1; }
@@ -785,8 +788,9 @@ function finishLen(dom, maxDepth=20, qcap=Infinity){
       }
       return false;
     };
-    if(dfs(a0,b0,c0,depth,0,-1,0)){ M.set(key,depth); return depth; }
+    if(dfs(a0,b0,c0,depth,0,-1,0)){ if(known===undefined) FLC_N++; M.set(key,depth); return depth; }
   }
+  if(known===undefined) FLC_N++;
   M.set(key,-(Math.max(maxDepth,d0-1)+2));
   return -1;
 }
@@ -5590,7 +5594,10 @@ function feStill(x, scramble, goal, fx, qt, qt0){
 }
 
 const PS_K = 4;
-const PS_CAND_MAX = 3000; // candidates kept from the EO-first search
+// candidates kept from the EO-first search: all of them (a cap of 3000 dropped the longer
+// roots' candidates, so with EO 5 a better route could be lost; the settings' range is
+// searched in full)
+const PS_CAND_MAX = Infinity;
 // ---- pseudo DR reached through an EO ----
 // A pseudo DR (colour a, layer L) shows a normal EO on axis 3-a-L and an EO-0s8d on axis L
 // when L != a; when L == a it has no normal EO, only an EO-0s8d around slice a on both
@@ -5620,12 +5627,35 @@ function pseudoStaged(X0, lim, stageMax, totMax){
   // separate limits for the two EOs: lim.eoN / lim.nissN (normal EO), lim.eo0 / lim.niss0
   // (EO-0s8d); 'NISS during step' off means that EO uses one side only
   const LN = psLim(lim);
-  const E = Math.min(Math.max(LN.eoN, LN.eo0), 4), by = canonSeqs(E), out = [], seen = new Set();
+  // every EO up to the EO limit (5 is the slider's top; it was cut at 4 before, so with
+  // EO 5 a one-sided 5-move EO, and the opposite-face pair EOs of 5 that EO 4 gets as
+  // pairs, were left out).  Sequences of up to 4 moves are listed once; those of 5 are
+  // made from them as they are needed (900 000 of them would not be kept).
+  const E = Math.max(LN.eoN, LN.eo0), by = canonSeqs(Math.min(E, 4)), out = [], seen = new Set();
   const TOP = psEoTop(LN);
   // the axis of a side's last move if it is a quarter turn (-1 for a half turn)
   const lastAx = sq => { const m = sq[sq.length - 1]; return C.MOVE_AMT[m] === 2 ? -1 : C.FACE_AXIS[m[0]]; };
   const fwd = by.map(Ls => Ls.map(sq => C.applySeq(X0, sq)));
   const pre = by.map(Ls => Ls.map(sq => S.invert(C.applySeq(C.initState(), sq))));
+  const OPPF = { U:'D', D:'U', R:'L', L:'R', F:'B', B:'F' };
+  // the sequences of one length with their states (the scramble after them, or the inverse
+  // of the sequence for the inverse side); 5 moves: a 4-move one and one more move, which
+  // ends the side on a quarter turn (a half turn could not end an EO)
+  function* seqsOf(len, inv){
+    if(len <= 4){ const L = by[len], P = inv ? pre[len] : fwd[len];
+      for(let u = 0; u < L.length; u++) yield [L[u], P[u]]; return; }
+    const L4 = by[4], F4 = fwd[4];
+    for(let u = 0; u < L4.length; u++){
+      const sq = L4[u], lf = sq[3][0];
+      for(const m of C.MOVES){
+        const f = m[0];
+        if(f === lf || (OPPF[lf] === f && f > lf) || C.MOVE_AMT[m] === 2) continue;
+        const s5 = sq.concat([m]);
+        yield [s5, inv ? S.invert(C.applySeq(C.initState(), s5)) : C.applySeq(F4[u], [m])];
+      }
+    }
+  }
+  function* listOf(L, P){ for(let u = 0; u < L.length; u++) yield [L[u], P[u]]; }
   // roots by total length, so the shortest come first (0: the scramble is already there)
   // a pair-ending normal EO past the EO limit: the side the EO is judged on (normal if it
   // has moves) ends on the pair, the other side is any sequence
@@ -5636,25 +5666,27 @@ function pseudoStaged(X0, lim, stageMax, totMax){
   for(let n = 0; n <= TOP; n++) for(let i = 0; i <= n; i++) for(const pv of [false, true]){
     const j = n - i;
     const both = i > 0 && j > 0;
-    let okN, ok0, Ln, Fn, Li, Pi;
+    let okN, ok0, outer, inner;
     if(!pv){
       if(i > E || j > E) continue;
       okN = i + j <= LN.eoN && (LN.nissN || !both); ok0 = i + j <= LN.eo0 && (LN.niss0 || !both);
-      Ln = by[i]; Fn = fwd[i]; Li = by[j]; Pi = pre[j];
+      outer = () => seqsOf(i, false); inner = () => seqsOf(j, true);
     } else {
       if(n <= LN.eoN || n > LN.pair || (both && !LN.nissN)) continue;
       okN = true; ok0 = false;
-      if(i){ if(i < 2 || j > E) continue; [Ln, Fn] = pairList(i, false); Li = by[j]; Pi = pre[j]; }
-      else { if(j < 2) continue; Ln = by[0]; Fn = fwd[0]; [Li, Pi] = pairList(j, true); }
+      if(i){ if(i < 2 || j > E) continue; const [Ln, Fn] = pairList(i, false);
+             outer = () => listOf(Ln, Fn); inner = () => seqsOf(j, true); }
+      else { if(j < 2) continue; const [Li, Pi] = pairList(j, true);
+             outer = () => seqsOf(0, false); inner = () => listOf(Li, Pi); }
     }
     if(!okN && !ok0) continue;
-    for(let u = 0; u < Ln.length; u++){
-      const nmS = Ln[u], qn = i ? lastAx(nmS) : null;
+    for(const [nmS, Fnu] of outer()){
+      const qn = i ? lastAx(nmS) : null;
       if(qn === -1) continue;
-      for(let v = 0; v < Li.length; v++){
-        const imS = Li[v], qi = j ? lastAx(imS) : null;
+      for(const [imS, Piv] of inner()){
+        const qi = j ? lastAx(imS) : null;
         if(qi === -1) continue;
-        const root = S.compose(Pi[v], Fn[u]);
+        const root = S.compose(Piv, Fnu);
         // which EOs end exactly here: each used side ends on a quarter turn on the EO axis
         const kinds = [];
         for(let e = 0; e < 3; e++){
@@ -5741,7 +5773,7 @@ function pairTail(seq, ax){
       && C.MOVE_AMT[p] !== 2 && C.MOVE_AMT[q] !== 2;
 }
 // the longest EO the pseudo route starts from
-function psEoTop(LN){ return Math.max(Math.min(Math.max(LN.eoN, LN.eo0), 4), LN.pair > LN.eoN ? LN.pair : 0); }
+function psEoTop(LN){ return Math.max(Math.max(LN.eoN, LN.eo0), LN.pair > LN.eoN ? LN.pair : 0); }
 // canonical sequences of length n that end on an opposite-face quarter-turn pair
 const PAIR_SEQ = {};
 function pairSeqs(n){
@@ -5984,8 +6016,15 @@ function pseudoRoute(list, lim, scramble){
   // best so far.
   let best = null;
   // slack 1 keeps a candidate's own result when it only ties the best, for the ranking
+  // The finish is counted on its own, but the whole line is what is compared: the last
+  // block of each side of the route (the moves on one axis at its end) can cancel with the
+  // finish, up to 2 moves for each of its moves, so a finish that much longer than
+  // "best - route" can still win.
+  const blk = sq => { if(!sq.length) return 0; const ax = C.FACE_AXIS[sq[sq.length - 1][0]]; let n = 0;
+    for(let k = sq.length - 1; k >= 0 && C.FACE_AXIS[sq[k][0]] === ax; k--) n++; return n; };
   const tryOne = (c, K, slack = 0) => {
-    const capF = best ? best.total - c.p - 1 + slack : 30;
+    const sav = c.sav ?? (c.sav = 2 * blk(c.nm) + 2 * blk(c.im));
+    const capF = best ? best.total - c.p - 1 + slack + sav : 30;
     if(capF < 0) return 99;
     const f = psFinishMemo(scramble, c.node, c.a, c.Lb, K, capF, lim.qt);
     if(!f) return 99;
@@ -10281,8 +10320,11 @@ export default function DRFinderPlus(){
   const zcRoute = useMemo(() => {
     if(!A || !res || !zcOnR || !sameScr) return null;
     const out = {};
-    // only the rows with a finish (DR step + optimal finish): none until the finishing has run
-    const fin = ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
+    // only the rows with a finish (DR step + optimal finish): none until the finishing has
+    // run.  It has run once the result carries its settings (__zcK), even when no row could
+    // be read (then: No solution, not "Not finished")
+    const fin = res.__zcK !== undefined
+             || ZC_GOALS.some(g => on[g] && res[g] && res[g].list.some(x => x.__zf !== undefined));
     out.__fin = fin;
     for(const [l, st] of [['e', { ...zcSet, shOn: false }], ['s', { ...zcSet, eoOn: false }]]){
       if(l === 'e' ? !zcEoOn : !zcShOn) continue;
