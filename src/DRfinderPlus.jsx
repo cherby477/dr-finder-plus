@@ -8179,7 +8179,6 @@ const CSS = `
   .det .dsec-hd h3{margin:0}
   .list-hd{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
   .csv-bt{display:flex;gap:.4rem}
-  .rl.scr-l .rmv{color:var(--mut)}
   .fam-ex{margin:.2rem 0 .4rem 1.1rem;color:var(--mut)}
   .fam-ex code{font-family:var(--mono);font-size:.84rem}
   .ask{width:min(26rem,calc(100% - 2rem));padding:1.1rem 1.2rem 1rem;border:1px solid var(--line2);
@@ -9009,7 +9008,7 @@ function reconParts(q, f = PREF_DEF){
   for(const p of parts) p.mvP = f.align ? p.mv.padEnd(w) : p.mv;
   const mark = f.mark || '//', msp = f.markSp === false ? '' : ' ';   // "// EO" or "//EO"
   const full = f.full ? q.lin.join(' ') + (f.fullCount ? ' (' + q.total + ')' : '') : null;
-  const scrL = f.scrLine && f.scr ? f.scr.trim() : null;    // the scramble above the recon, if asked
+  const scrL = f.scrLine && f.scr ? f.scr.trim() : null;    // the scramble above the copied recon, if asked
   return { parts, mark, msp, full, scrL };
 }
 // the same recon as plain text, for the clipboard
@@ -9068,12 +9067,12 @@ function CubeNet({ fl, col }){
 }
 // copied: which of this card's buttons was just used ('recon' or 'sol'), or null
 function SolCard({ q, onCopy, copied, pref }){
-  const { parts, mark, msp, full, scrL } = reconParts(q, pref);
+  // the scramble line goes only into Copy recon (reconText), not onto the card
+  const { parts, mark, msp, full } = reconParts(q, pref);
   return (
     <div className="sol" onCopy={plainCopy}>
       <div className="sol-top">
         <div className="rc">
-          {scrL && <><div className="rl scr-l"><span className="rmv">{scrL}</span></div><div className="rl blank">{' '}</div></>}
           {parts.map((p, i) => (
             <div key={i} className={'rl' + (i ? ' lk' : '')} style={{ '--c': STAGE_C[p.stage] }}>
               {p.bare ? <span className="rmv">{p.mv}</span>
@@ -10780,7 +10779,7 @@ export default function DRFinderPlus(){
             </PSec>
 
             <PSec title="Layout">
-              <Check on={!!pref.scrLine} onChange={v=>setR({ scrLine: v })}>Add the scramble</Check>
+              <Check on={!!pref.scrLine} onChange={v=>setR({ scrLine: v })}>Scramble in Copy recon</Check>
               <Check on={pref.align} onChange={v=>setR({ align: v })}>Line up the comments</Check>
               <Check on={pref.full} onChange={v=>setR({ full: v })}>Add the whole solution</Check>
               <div className={'sub-set' + (pref.full ? '' : ' dis')}>
