@@ -11406,9 +11406,6 @@ export default function DRFinderPlus(){
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenEF(false)}>&times;</button>
           </div>
           <div className="modal-body">
-            <pre style={{marginBottom:'.8rem'}}>{EF.map((r,i)=> efTrg[i]
-              ? r.t.join(', ').padEnd(22)+('DR-'+r.rzp).padEnd(18)+r.fb+' / '+r.rl : null)
-              .filter(Boolean).join('\n') || '(none enabled)'}</pre>
             <div className="trg">
               {EF.map((r,i)=>(
                 <button type="button" key={i} className={'chip'+(efTrg[i]?' on':'')} aria-pressed={!!efTrg[i]}
@@ -11437,9 +11434,6 @@ export default function DRFinderPlus(){
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenWaT(false)}>&times;</button>
           </div>
           <div className="modal-body">
-            <pre style={{marginBottom:'.8rem'}}>{
-              WAG.map((g,i)=> waTrg[i] ? g.t.padEnd(14)+g.rzp : null)
-                 .filter(Boolean).join('\n') || '(none enabled)'}</pre>
             <div className="trg">
               {WAG.map((g,i)=>(
                 <button type="button" key={i} className={'chip'+(waTrg[i]?' on':'')} aria-pressed={!!waTrg[i]}
@@ -11485,9 +11479,6 @@ export default function DRFinderPlus(){
             <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenTrg(false)}>&times;</button>
           </div>
           <div className="modal-body">
-            <pre style={{marginBottom:'.8rem'}}>{
-              TRG.map((t,i)=> tD.trg[i] ? t.padEnd(14)+TRGDRM[i] : null)
-                 .filter(Boolean).join('\n') || '(none enabled)'}</pre>
             <div className="trg">
               {TRG.map((t,i)=>(
                 <button type="button" key={i} className={'chip'+(tD.trg[i]?' on':'')} aria-pressed={!!tD.trg[i]}
