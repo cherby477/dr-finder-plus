@@ -8834,13 +8834,13 @@ function Opener({ label, count, onClick, sw }){
 }
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
-const PREF_VER = 5;
+const PREF_VER = 6;
 const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', nameAr:'AR', helpOn:true, helpLang:'en', limPlus:false, askRe:true, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    finLab:'finish', rzpLab:'rzp', shLab:'xs', drNoE:false, lower:false, cancelN:false, markSp:true,
-                   famSub:true, famCF:true, xsStyle:'name',
+                   famSub:true, famCF:false, xsStyle:'name',
                    axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
-                   drWord:'space', drAx:false, rzpOwn:false, rzpComma:false, comma:false,
+                   drWord:'space', drAx:false, rzpOwn:false, rzpComma:false, comma:true,
                    net:false, others:true, best2:false, solLine:true, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
@@ -8959,7 +8959,7 @@ function famLabel(lab, f = PREF_DEF, inv = false){
     if(f.xsStyle === 'short' && /^DR-[123]s$/.test(n)) n = sub + n.slice(2);
     else parts.push(sub);
   }
-  if(f.famCF !== false){
+  if(f.famCF){
     if(face){ if(inv) [ax, face] = [face, ax]; parts.push(ax + '-color', face + '-face'); }
     else parts.push(ax + '-axis');
   }
@@ -9367,6 +9367,8 @@ export default function DRFinderPlus(){
              if(v.rzpLine){ v.rzpOwn = v.rzpLine === 'line'; v.rzpComma = v.rzpLine === 'comma'; }
              if(!v.ver || v.ver < 2){ delete v.htrLine; delete v.fixName; }
              // the misoriented slice EO's default name became the full one
+             // version 6: the colour and face are off by default (the saved value goes back to it)
+             if(!v.ver || v.ver < 6){ delete v.famCF; if(v.comma === false) delete v.comma; }
              if(!v.ver || v.ver < 4){ if(v.misName === 'misoriented sEO') v.misName = 'misoriented Slice EO'; }
              // version 5: one comma setting for every line, the DR label as two choices, no
              // "other" names
@@ -10988,7 +10990,7 @@ export default function DRFinderPlus(){
 
             <PSec title={nmT('DR-Xs, pseudo DR and DR-0cXe lines')}>
               <Check on={pref.famSub !== false} onChange={v=>setR({ famSub: v }, prevS === 'ps' || prevS === 'sh' ? null : 'xs')}>Write the HTR subset</Check>
-              <Check on={pref.famCF !== false} onChange={v=>setR({ famCF: v }, prevS === 'ps' || prevS === 'sh' ? null : 'xs')} help="cf">Write the color and face</Check>
+              <Check on={!!pref.famCF} onChange={v=>setR({ famCF: v }, prevS === 'ps' || prevS === 'sh' ? null : 'xs')} help="cf">Write the color and face</Check>
               <div className={'prow' + (pref.famSub === false ? ' dis' : '')}><span>{nmT('DR-Xs')}</span>
                 <Seg small inline value={pref.xsStyle === 'short' ? 'short' : 'name'} onChange={v=>setR({ xsStyle: v }, 'xs')}
                      options={[['name','DR-1s' + sepOf(pref) + '4b2'],['short','4b2-1s']]}/></div>
