@@ -8500,6 +8500,7 @@ const HELP = {
   rzpDuring: ['Allow the RZP itself to use both sides.'],
   cancelN: ['When a line writes more moves than it adds, because moves cancel into it, the count shows both: 8-1 is 8 moves written, 1 cancelled.', "U' L2 D' L B L2 D' L // DR 4b2 2e (8-1/11)"],
   mq: ["Shows the solutions that contain these moves in a row, as written: R U F does not match R U F' or R U2 F. Without ( ) the moves are looked for on both the normal and the inverse side; in ( ) only on the inverse side. R U (F) looks for R U on the normal side and F on the inverse side."],
+  sameEoAr: ["On: the AR route uses the EO branch's (EDH) EO settings - max moves, NISS EO, FB-type EO - and changing them here changes EDH too. Off: the AR route has its own."],
   arNiss: ["EO -> AR -> DR. The AR (also called JZP) is a state from which the DR is reached with quarter turns on the third axis (R and L for EO on FB and DR on UD) and half turns only. The AR step ends at the last quarter turn on the DR axis; the DR step after it uses one side. Before step: the AR may open on the side the EO did not end on. During step: the AR may use both sides."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R, R D2 F2 D2 R, R U2 B2 D2 L, R D2 B2 U2 L (and R F2 U2 F2 R ...)\n0c4e: R U2 D2 L, R F2 B2 L\n0c8e: R U2 D2 F2 B2 R, R F2 B2 U2 D2 R"],
@@ -8559,6 +8560,7 @@ const HELP_JA = {
   rzpDuring: 'RZP の中で両側の手を使ってよいことにします。',
   cancelN: '打ち消しがあって、書いた手数がその行で増えた手数より多いときに、両方を書きます。8-1 は、8手書いて1手打ち消したことを表します。',
   mq: '入力した手が、書いたとおりに続けて含まれる解を出します。R U F では R U F\' や R U2 F は出ません。( ) を付けなければ normal 側と inverse 側の両方を、( ) を付けると inverse 側だけを探します。R U (F) は normal 側の R U と inverse 側の F です。',
+  sameEoAr: "ON のとき、AR の EO は EO の枝（EDH）と同じ設定（手数、NISS EO、FB型 EO）を使い、ここで変えると EDH も変わります。OFF にすると AR だけの設定になります。",
   arNiss: "EO → AR → DR です。AR（JZP とも呼びます）は、第3の軸（FB 軸の EO・UD 軸の DR なら R と L）の1/4回転と半回転だけで DR にできる状態です。AR の段階は DR 軸の最後の1/4回転までで、その後の DR の段階は片側だけです。before step: EO が終わった側と反対の側で AR を始めてもよい。during step: AR の途中で両側を使ってもよい。",
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも。R U2 D2 L と R F2 B2 L のように、中の半回転は DR 軸でも第3軸でもよい）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
@@ -9497,11 +9499,11 @@ export default function DRFinderPlus(){
     const [o, setO] = useState({ max: 4, niss: true, pair: true, pairMax: 5 });
     return { same, o, setO, setSame: v => { if(!v) setO({ max: eoMax, niss: nissEO, pair: pairEO, pairMax: pairEOMax }); setSameRaw(v); } };
   };
-  const psEoX = useOwnEo(), zcEoX = useOwnEo();
+  const psEoX = useOwnEo(), zcEoX = useOwnEo(), arEoX = useOwnEo();     // (AR: "Same as EDH")
   const eoOf = X => X.same ? eoS : { max: X.o.max, setMax: v => X.setO(o => ({ ...o, max: v })),
     niss: X.o.niss, setNiss: v => X.setO(o => ({ ...o, niss: v })), pair: X.o.pair, setPair: v => X.setO(o => ({ ...o, pair: v })),
     pairMax: X.o.pairMax, setPairMax: v => X.setO(o => ({ ...o, pairMax: v })) };
-  const psE = eoOf(psEoX), zcE = eoOf(zcEoX);
+  const psE = eoOf(psEoX), zcE = eoOf(zcEoX), arE = eoOf(arEoX);
 
   // the other families
   const [on,setOn]=useState({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
@@ -9560,7 +9562,7 @@ export default function DRFinderPlus(){
     zcRE.reset(); zcRS.reset(); setZcOpenE(true); setZcOpenS(true);
     setZcDrMode('plus'); setZcDrLen(6); setZcDrPlus(2); setZcDrSep(true);
     psRN.reset(); psRZ.reset(); setPsLaneN(true); setPsLaneZ(true); setPsOpenN(true); setPsOpenZ(true);
-    psEoX.setSame(true); zcEoX.setSame(true);
+    psEoX.setSame(true); zcEoX.setSame(true); arEoX.setSame(true);
     setNissEO(true); setRzpBefore(true); setRzpDuring(false); setRzpBy('all'); setRzpByLen(3); setRzpByN(50);
     setPairEO(true); setPairEOMax(5); setTrg(TRG_DEF()); setUseRZP(true); setEoFree(true); setEdh(true); setWrongAxis(true); setEfEomRaw(1); setEfRzpRaw(2); setEfTrg(EF_DEF());
     setOn({fe1s:true, fe2s:true, fe3s:false, pseudo:true,
@@ -9590,7 +9592,8 @@ export default function DRFinderPlus(){
     arMax:[arMax,setArMax], arBefore:[arBefore,setArBefore], arDuring:[arDuring,setArDuring], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
     efEom:[efEom,setEfEomRaw], efRzp:[efRzp,setEfRzpRaw], efTrg:[efTrg,setEfTrg], pairEO:[pairEO,setPairEO],
     pairEOMax:[pairEOMax,setPairEOMax], on:[on,setOn], lim:[lim,setLim],
-    psEoSame:[psEoX.same,psEoX.setSame], psEoOwn:[psEoX.o,psEoX.setO], zcEoSame:[zcEoX.same,zcEoX.setSame], zcEoOwn:[zcEoX.o,zcEoX.setO] };
+    psEoSame:[psEoX.same,psEoX.setSame], psEoOwn:[psEoX.o,psEoX.setO], zcEoSame:[zcEoX.same,zcEoX.setSame], zcEoOwn:[zcEoX.o,zcEoX.setO],
+    arEoSame:[arEoX.same,arEoX.setSame], arEoOwn:[arEoX.o,arEoX.setO] };
   const SH = { zcRE, zcRS, psRN, psRZ };
   const snapNow = () => { const o = {};
     for(const [k, [v]] of Object.entries(SV)) o[k] = v;
@@ -9623,7 +9626,7 @@ export default function DRFinderPlus(){
     if(on) setWaRzpS(cl(waRzp - waEo, 2 + P1)); else setWaRzp(Math.min(4 + P1, waEo + waRzpS));
     setStepW(on); };
   const toStepAr = on => { if(on === arStep) return;
-    if(on) setArS(cl(arMax - eoMax, 3 + P1)); else setArMax(Math.min(7 + P1, eoMax + arS));
+    if(on) setArS(cl(arMax - arE.max, 3 + P1)); else setArMax(Math.min(7 + P1, arE.max + arS));
     setArStep(on); };
   const toStepF = on => { if(on === stepF) return;
     if(on) setEfRzpS(cl(efRzp - efEom, 2 + P1)); else setEfRzpRaw(Math.min(4 + P1, efEom + efRzpS));
@@ -10304,14 +10307,14 @@ export default function DRFinderPlus(){
   const verbAr = useMemo(() => {
     if(!raw || !A || !arOn) return null;
     try{
-      return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
+      return A.verbalise(raw.list, { eo:arE.max, rzp:rzpMax, dr:drDepth, waEo, waRzp,
                                      stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waUseRZP: waRzpOn,
-                                     nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP,
+                                     nissEO: arE.niss, rzpBefore, rzpDuring, triggers:trg, pairEO: arE.pair, pairEOMax: arE.pairMax, useRZP,
                                      eoFree: false, edh: false, wrongAxis: false,
                                      ar: true, arStep, arS, arMax, arBefore, arDuring,
                                      efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
     }catch(e){ return []; }
-  }, [raw, A, arOn, JSON.stringify(qtE), eoMax, rzpMax, drDepth, stepD, drS, nissEO, pairEO, pairEOMax, subLimE,
+  }, [raw, A, arOn, JSON.stringify(qtE), arE.max, rzpMax, drDepth, stepD, drS, arE.niss, arE.pair, arE.pairMax, subLimE,
       arStep, arS, arMax, arBefore, arDuring, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
   // shown, since the finish search is bounded by it and a +1 list would not be complete
@@ -10505,7 +10508,7 @@ export default function DRFinderPlus(){
     </section>
   ); };
   // the EO details dialog edits the EO of the family it was opened from
-  const eoD = openEO === 'ps' ? psE : openEO === 'zc' ? zcE
+  const eoD = openEO === 'ps' ? psE : openEO === 'zc' ? zcE : openEO === 'ar' ? arE
             : { pair: pairEO, setPair: setPairEO, pairMax: pairEOMax, setPairMax: setPairEOMax };
   // the trigger dialog: the DR tab's set or one RZP lane's own
   const TRG_T = { dr: { trg, set: setTrg, name: 'DR triggers' },
@@ -10612,10 +10615,12 @@ export default function DRFinderPlus(){
           </Branch>
           <Branch name="AR" on={arOn} setOn={setArOn}
                   open={openAr} onOpen={()=>setOpenAr(v=>!v)}>
-            {/* the EO is the EO branch's (the same settings) */}
+            {/* the EO: the EO branch's (EDH) settings, or its own */}
             <Stage k="eo" name="EO">
-              <Slider label="Max moves" value={eoMax} max={5} color="var(--eo)" onChange={setEO}/>
-              <Check on={nissEO} onChange={setNissEO}>NISS EO</Check>
+              <Check on={arEoX.same} onChange={arEoX.setSame} help="sameEoAr">Same as EDH</Check>
+              <Slider label="Max moves" value={arE.max} max={5} color="var(--eo)" onChange={arE.setMax}/>
+              <Check on={arE.niss} onChange={arE.setNiss}>NISS EO</Check>
+              <Opener label="Details" count={arE.pair ? <span className="cnt-s">FB {arE.pairMax}</span> : 'default'} onClick={()=>setOpenEO('ar')}/>
             </Stage>
             <Stage k="rzp" name="AR">
               <CountSwitch step={arStep} onSet={toStepAr}/>
