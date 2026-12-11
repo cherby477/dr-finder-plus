@@ -8539,6 +8539,7 @@ const HELP = {
   cf: ["color: the axis of the colour the corners are oriented to. face: the axis of the faces that colour points to. NISS swaps them."],
   fixName: ["Start the slice fix line with \"slice fix\".", 'slice fix, 4b2,2e'],
   best2: ['On a wide screen, Best solutions is laid out in two columns, and the page widens to make room.'],
+  frShow: ['In All results (DR), the FR subset pair of each DR under its type, e.g. 4a1:3α,4h:3β.'],
   solLine: ['The line under each solution: the whole solution on one line and its Copy solution button. Off: the cards end with the recon (Copy recon stays). Also for the solutions opened from All results.'],
   others: ["Under each best solution, the other solutions of the same length (+2 at 22) and one move longer (5 at 23). Off: only the best one."],
   comma: ["Put a comma between the parts of every comment. Off: a space.", 'DR, 4a1,4e, FB\nDR 4a1,4e FB'],
@@ -8597,6 +8598,7 @@ const HELP_JA = {
   cf: "color: コーナーが揃っている色の軸。face: その色が向いている面の軸。NISS で入れ替わります。",
   fixName: "slice fix の行の先頭に「slice fix」と書きます。",
   best2: '広い画面では Best solutions を2列に並べます。そのぶんページの幅も広げます。',
+  frShow: 'All results（DR）の各行の type の下に、FR subset の組（例 4a1:3α,4h:3β）を出します。',
   solLine: '各解の下の行（1行にした解と Copy solution のボタン）を出すかどうかです。OFF にすると、カードは recon の行で終わります（Copy recon は残ります）。All results の行から開いた解も同じです。',
   others: "最良の解の下に、同じ手数のほかの解（+2 at 22）と、1手長い解（5 at 23）を出します。オフにすると最良の1つだけを出します。",
   comma: "すべてのコメントで、区切りにコンマを入れます。オフにすると空白で区切ります。",
@@ -8843,7 +8845,7 @@ const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo 
                    axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
                    seoName:'Slice EO', misName:'misoriented Slice EO', seoXsYd:true,
                    drWord:'space', drAx:false, rzpOwn:false, rzpComma:false, comma:true,
-                   net:false, others:true, best2:false, solLine:true, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
+                   net:false, others:true, best2:false, solLine:true, frShow:false, faceCol:{ U:'white', D:'yellow', F:'green', B:'blue', R:'red', L:'orange' },
                    align:false, full:false, fullCount:true,
                    theme:'dark', size:'m', zoom:1, layout:'auto', feMax:120, zcMax:120,
                    maxSolF:{ dr:24, xs:24, ps:24, zc:24 } };
@@ -8857,7 +8859,7 @@ const PREF_KEYS = {
   Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpComma', 'rzpLab', 'htrLine',
           'finLab', 'axEO', 'axWA', 'ax08', 'axSEO', 'axSH', 'axEOM', 'seoSlice', 'shAxW', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
-  Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'solLine', 'helpOn', 'helpLang', 'net', 'faceCol'],
+  Display: ['theme', 'size', 'zoom', 'layout', 'others', 'best2', 'solLine', 'frShow', 'helpOn', 'helpLang', 'net', 'faceCol'],
   Search: ['limPlus', 'askRe'] };
 // Recon samples for the Settings preview: one per kind of solution, each with the lines
 // the Recon settings act on (an RZP, a cancellation, an HTR split, a Slice EO, a Shiftable
@@ -10264,7 +10266,7 @@ export default function DRFinderPlus(){
                     <div className={'tr pick' + (sel ? ' sel' : '')} role="button" tabIndex={0} aria-expanded={sel}
                          onClick={()=>pickRow(x)} onKeyDown={e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); pickRow(x); } }}>
                       <code>{A.fmt(x)}</code>
-                      <span className="ty">{typeOf(x)}{x.goal === 'DR' && A.frOf
+                      <span className="ty">{typeOf(x)}{pref.frShow && x.goal === 'DR' && A.frOf
                         && (() => { const fr = A.frOf(x, resScr); return fr ? <span className="frs">{fr}</span> : null; })()}</span>
                       <span className="n">{x.len}</span>
                       <span className="sd">{SIDE_LABEL[x.side]}</span>
@@ -11035,6 +11037,7 @@ export default function DRFinderPlus(){
               <Check on={pref.others !== false} onChange={v=>setPref({ others: v })} help="others">Show the other solutions</Check>
               <Check on={!!pref.best2} onChange={v=>setPref({ best2: v })} help="best2">Two columns on wide screens</Check>
               <Check on={pref.solLine !== false} onChange={v=>setPref({ solLine: v })} help="solLine">Solution line and Copy solution</Check>
+              <Check on={!!pref.frShow} onChange={v=>setPref({ frShow: v })} help="frShow">FR subsets in All results</Check>
             </PSec>
             <PSec title="(?) notes">
               <Check on={pref.helpOn !== false} onChange={v=>setPref({ helpOn: v })}>Show (?) notes</Check>
