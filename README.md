@@ -2,7 +2,7 @@
 
 A DR search tool for Rubik's Cube FMC (fewest moves). It finds DRs (domino reductions) for a scramble, reads each one as a step-by-step solution (EO → RZP → DR and other routes), and finishes it.
 
-Open it in the browser: https://cherby477.github.io/dr-finder-plus/
+Open it in the browser: https://haru-cube.github.io/dr-finder-plus/
 
 Everything runs in your browser. Nothing you enter is sent anywhere, and the settings are kept only in your browser.
 
