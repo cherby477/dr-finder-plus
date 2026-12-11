@@ -8512,7 +8512,7 @@ const HELP = {
   ef: ['Start from an EOM (an edge state that no axis has oriented); the RZP ends with an EO-free trigger, which makes the EO and the DR together.'],
   eom: ['The moves until the EOM, an EO-XsYd that one of the selected EO-free triggers can finish.'],
   dr: ['Max moves of the DR, whole solution. Details: HTR subset limits, DR-breaking finishes and From one RZP.'],
-  fin: ['Max moves: the longest whole solution shown in Best solutions, shared by every DR family. qt limits: the quarter turns allowed in the finish, per HTR subset (min qt = the fewest that subset can have).'],
+  fin: ['Max moves: the longest whole solution shown in Best solutions, shared by every DR family. Details > QT limits: the quarter turns allowed in the finish, per HTR subset (min qt = the fewest that subset can have).'],
   sub: ["Set the move limit to keep for each HTR subset."],
   brk: ["Search for finishes after the DR that break the DR."],
   span: ["Among the DR variations found from the same RZP, keep only those up to the shortest DR from it + n moves. At +1, a +2 variation is not kept.",
@@ -8573,7 +8573,7 @@ const HELP_JA = {
   ef: 'EOM（どの軸の EO も揃っていないエッジの状態）から始め、RZP の最後の EO-free トリガーで EO と DR を同時に作ります。',
   eom: 'EOM（選んだ EO-free トリガーで仕上げられる EO-XsYd）までの手数。',
   dr: 'DR の解全体の手数の上限。Details に HTR subset limits、DR-breaking、From one RZP があります。',
-  fin: 'Max moves: Best solutions に出す解全体の最大手数（DR類で共通）。qt limits: 仕上げで使ってよい1/4回転の数を HTR subset ごとに決めます（min qt はその subset の最少）。',
+  fin: 'Max moves: Best solutions に出す解全体の最大手数（DR類で共通）。Details の QT limits: 仕上げで使ってよい1/4回転の数を HTR subset ごとに決めます（min qt はその subset の最少）。',
   sub: "HTR subset ごとに採用する手数の上限を設定できます。",
   brk: "DR-breakingなDR後の解答を探します。",
   span: "同じ RZP から見つかる DR バリエーションのうち、そこからの最短の DR + n 手までだけを採用します。+1で設定されているとき、+2手バリエーションは採用しません。",
@@ -10536,8 +10536,8 @@ export default function DRFinderPlus(){
               show={v => v >= 7 ? '\u221e' : v + 19}
               onChange={v => { const c = v >= 7 ? 0 : v + 19;
                                setPref({ maxSolF: { dr: c, xs: c, ps: c, zc: c } }); }}/>
-      <Opener label="qt limits" count={qtCountOf(f)}
-              onClick={()=>{ setQtFam(f); setDview('qt'); setOpenSub(true); }}/>
+      <Opener label="Details" count={'QT ' + qtCountOf(f)}
+              onClick={()=>{ setQtFam(f); setDview('fin'); setOpenSub(true); }}/>
     </Stage>); };
   const Empty = ({ name, msg }) => (<div className="empty"><b>{nmT(name)}</b><span>{nmT(msg)}</span></div>);
 
@@ -11248,17 +11248,21 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>{dview === 'sub' ? 'HTR subset limits'
-                   : dview === 'qt' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset qt limits'
+                   : dview === 'qt' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset QT limits'
+                   : dview === 'fin' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'Finish details'
                    : 'DR details'}</span>
             <button type="button" className="ghost" onClick={()=>{
-              if(dview !== 'qt'){ setSubOn(true); setSubLim({...A.SUB_DEF}); }
+              if(!dview || dview === 'sub'){ setSubOn(true); setSubLim({...A.SUB_DEF}); }
               if(dview !== 'sub') setQtSub(QT_DEF()); }}>Default</button>
             <button type="button" className="mclose" aria-label="Close" onClick={()=>{ setOpenSub(false); setDview(null); }}>&times;</button>
           </div>
           <div className="modal-body">
             {!dview && <>
               <Opener label="HTR subset limits" onClick={()=>setDview('sub')} sw={{ on: subOn, onChange: setSubOn }} count={subCount}/>
-              <Opener label="HTR subset qt limits" onClick={()=>setDview('qt')} count={qtCount}/>
+              <Opener label="HTR subset QT limits" onClick={()=>setDview('qt')} count={qtCount}/>
+            </>}
+            {dview === 'fin' && <>
+              <Opener label="QT limits" onClick={()=>setDview('qt')} count={qtCountOf(qtFam)}/>
             </>}
             {dview === 'sub' && <>
             <div className="dsec-hd"><span>on</span><Switch on={subOn} onChange={setSubOn} label="HTR subset limits"/></div>
