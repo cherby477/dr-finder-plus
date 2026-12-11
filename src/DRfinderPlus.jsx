@@ -4604,6 +4604,44 @@ function route(nm, im, drAxis, lim, X0){
   const waAgain = (v, c) => c.len
     ? v.st.waCands.find(d => d.side === c.side && d.len === c.len) || null
     : v.st.waNoTrg;
+  // EO -> AR -> DR (AR, also called JZP: from it the DR is reached with quarter turns on
+  // the third axis t only, and half turns).  Read on its own (the page asks for it with the
+  // other routes off): the EO ends at its axis's last quarter turn, the AR at each side's
+  // last quarter turn on the DR axis (a DR-axis half turn just before it goes after it,
+  // U2 D -> D U2), and the DR step after it - quarter turns on t and half turns only - lives
+  // on one side.  The AR itself follows from those moves (t quarter turns and half turns
+  // keep "no DR-colour sticker on a t face" and "no DR-slice edge in the t slice"); it is
+  // checked on the cube anyway.  NISS: before step (the AR opens on the other side from the
+  // EO) and during step (the AR uses both sides), as for the RZP.
+  if(L.ar && X0){
+    const lq = (seq, ax) => { for(let k = seq.length - 1; k >= 0; k--){ const m = seq[k];
+        if(C.FACE_AXIS[m[0]] === ax && C.MOVE_AMT[m] !== 2) return k + 1; } return 0; };
+    const arOK = (ep, mp) => {
+      const dn = mp[0] - ep[0], di = mp[1] - ep[1];
+      if(dn && di) return !!L.arDuring;
+      if(!dn && !di) return true;
+      if(ep[0] && ep[1]) return true;
+      const eoSide = ep[0] ? 'n' : ep[1] ? 'i' : null, arSide = dn ? 'n' : 'i';
+      return !(eoSide && eoSide !== arSide) || L.arBefore !== false;
+    };
+    let best = null;
+    for(const x of perp){
+      const v = forAxis(x), ep = v.st.eoPos[x], e2 = ep[0] + ep[1];
+      if(e2 > eoBudget(x, ep) || !(L.nissEO || oneSided([0,0], ep)) || !eoOK(v, ep, x)) continue;
+      const nm2 = rotateStage(v.nm, drAxis), im2 = rotateStage(v.im, drAxis);
+      const ap = [Math.max(ep[0], lq(nm2, drAxis)), Math.max(ep[1], lq(im2, drAxis))], at = ap[0] + ap[1];
+      if(!(L.arStep !== false ? at - e2 <= (L.arS ?? 2) : at <= (L.arMax ?? 6))) continue;
+      if(!drFits(at) || !arOK(ep, ap) || !oneSided(ap, [nm2.length, im2.length])) continue;
+      const sA = S.compose(S.invert(C.applySeq(C.initState(), im2.slice(0, ap[1]))), C.applySeq(X0, nm2.slice(0, ap[0])));
+      const a = C.arm(sA, drAxis, 3 - drAxis - x);
+      if(a.c || a.e || !C.eoSolved(sA, x)) continue;
+      if(!best || e2 < best.eo || (e2 === best.eo && (at < best.mid || (at === best.mid && x > best.eoAxis))))
+        best = { kind:'EO->AR', eoAxis:x, eo:e2, eoPos:ep, mid:at, midPos:ap,
+                 st: (nm2 === v.nm && im2 === v.im) ? v.st : stages(nm2, im2, drAxis, L.triggers, X0, L.waTrg),
+                 nm:nm2, im:im2, ar:true };
+    }
+    if(best) return best;
+  }
   if(!L.useRZP){
     if(L.edh && X0){
       const axes = [...perp].reverse().sort((p, q) => st.eo[p] - st.eo[q]);
@@ -4763,6 +4801,13 @@ function describe(nm, im, drAxis, lim, htr, X0){
       ? [
           [seg([0,0], r.eoPos), 'EO-' + r.eomLab + (r.eomAx >= 0 ? ' (' + AX[r.eomAx] + ')' : ''), r.eo],
           [seg(r.eoPos, midPos), 'DR-' + efFull(r.eoFree.rzp), r.mid],
+          [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
+        ]
+      : r.ar
+      ? [
+          [seg([0,0], r.eoPos), 'EO (' + AX[r.eoAxis] + ')', r.eo],
+          // the AR line with the DR class the cube shows there (named JZP in Settings > Names)
+          [seg(r.eoPos, midPos), 'AR' + (drmAt(midPos) ? ' ' + drmAt(midPos) : ''), r.mid],
           [seg(midPos, end), 'DR (' + AX[drAxis] + (htr ? ', ' + htr : '') + ')', r.st.total],
         ]
       : r.noRzp
@@ -7011,7 +7056,7 @@ function verbalise(list, lim, scramble){
           if(!tok || tok === '.') continue;
           if(tok === '(') inv = true; else if(tok === ')') inv = false; else (inv ? i : n).push(tok); } }
       return n.join(' ') + '|' + i.join(' '); };
-    const grp = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : 'edh';
+    const grp = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : k === 'EO->AR' ? 'ar' : 'edh';
     const keyOf = e => grp(e.d0.kind) + '|' + e.x.axis + '|' + sides(e.d0.lines.slice(0, -1));
     const min = new Map();
     for(const e of pend){ e.rk = keyOf(e); min.set(e.rk, Math.min(min.get(e.rk) ?? 99, e.x.len)); }
@@ -7088,7 +7133,7 @@ function verbalise(list, lim, scramble){
     const qt = S.qtOf(r.nm.concat(r.fin, C.invertSeq(r.im)));      // in the DR frame
     return (t.v = { en: t.en, ei: t.ei, hf, tot, qt, flips: t.flips, lin: {} });
   };
-  const grpOf = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : 'edh';
+  const grpOf = k => k.startsWith('wrong-axis') ? 'wa' : k === 'EO-free' ? 'ef' : k === 'EO->AR' ? 'ar' : 'edh';
   // A twin that changes letters at the end of a side may change the trigger written there
   // (B D2 F -> B D2 F', or D R -> D R': a trigger not turned on in the settings).  Such a
   // twin keeps its moves (the same solution, the same count), but its changed letters are
@@ -8409,6 +8454,7 @@ function stageOf(lab){
   if(/^\(DR-0c\d+e\)-/.test(lab)) return 'rzp';
   if(/^slice fix/.test(lab)) return 'dr';
   if(/^DR-\d+c\d+e/.test(lab) || /^RZP/.test(lab)) return 'rzp';
+  if(/^(AR|JZP)\b(?!-)/.test(lab)) return 'rzp';
   return 'dr';
 }
 function Switch({ on, onChange, label }){
@@ -8424,12 +8470,15 @@ function Switch({ on, onChange, label }){
 const NAME_OPTS = {
   xs: ['DR-Xs', 'DR-fe'],
   ps: ['pseudo DR', 'DR-RLUD', 'DR-2s 8fe'],
+  ar: ['AR', 'JZP'],
 };
-let NAMES = { xs: 'DR-Xs', ps: 'pseudo DR' };
+let NAMES = { xs: 'DR-Xs', ps: 'pseudo DR', ar: 'AR' };
 function nmT(t){
   if(typeof t !== 'string') return t;
   if(NAMES.xs !== 'DR-Xs') t = t.replace(/DR-Xs/g, NAMES.xs);
   if(NAMES.ps !== 'pseudo DR') t = t.replace(/[Pp]seudo DR/g, NAMES.ps);
+  // the AR route and stage (not ARM, nor the AR-2c1e classes of ARM + pairs)
+  if(NAMES.ar !== 'AR') t = t.replace(/\bAR\b(?![-\w])/g, NAMES.ar);
   return t;
 }
 function Check({ on, onChange, children, aria, help }){
@@ -8451,6 +8500,7 @@ const HELP = {
   rzpDuring: ['Allow the RZP itself to use both sides.'],
   cancelN: ['When a line writes more moves than it adds, because moves cancel into it, the count shows both: 8-1 is 8 moves written, 1 cancelled.', "U' L2 D' L B L2 D' L // DR 4b2 2e (8-1/11)"],
   mq: ["Shows the solutions that contain these moves in a row, as written: R U F does not match R U F' or R U2 F. Without ( ) the moves are looked for on both the normal and the inverse side; in ( ) only on the inverse side. R U (F) looks for R U on the normal side and F on the inverse side."],
+  arNiss: ["EO -> AR -> DR. The AR (also called JZP) is a state from which the DR is reached with quarter turns on the third axis (R and L for EO on FB and DR on UD) and half turns only. The AR step ends at the last quarter turn on the DR axis; the DR step after it uses one side. Before step: the AR may open on the side the EO did not end on. During step: the AR may use both sides."],
   armSw: ["A switch (the RZP finished on one side, the trigger and the DR on the other) is kept only when the state after the switch meets the ARM + pairs rule of its class (blog.uesyuu.com). Applies to the EO branch."],
   zcTrig: ["Prefer DR steps that end in a DR-0cXe trigger (any face, any direction), even when a solution without one is shorter.", "0c2e: R U2 F2 U2 R, R D2 F2 D2 R, R U2 B2 D2 L, R D2 B2 U2 L (and R F2 U2 F2 R ...)\n0c4e: R U2 D2 L, R F2 B2 L\n0c8e: R U2 D2 F2 B2 R, R F2 B2 U2 D2 R"],
   eoDet: ["FB-type EO: set a separate move limit for EOs that end with opposite quarter turns (F B and the like)."],
@@ -8509,6 +8559,7 @@ const HELP_JA = {
   rzpDuring: 'RZP の中で両側の手を使ってよいことにします。',
   cancelN: '打ち消しがあって、書いた手数がその行で増えた手数より多いときに、両方を書きます。8-1 は、8手書いて1手打ち消したことを表します。',
   mq: '入力した手が、書いたとおりに続けて含まれる解を出します。R U F では R U F\' や R U2 F は出ません。( ) を付けなければ normal 側と inverse 側の両方を、( ) を付けると inverse 側だけを探します。R U (F) は normal 側の R U と inverse 側の F です。',
+  arNiss: "EO → AR → DR です。AR（JZP とも呼びます）は、第3の軸（FB 軸の EO・UD 軸の DR なら R と L）の1/4回転と半回転だけで DR にできる状態です。AR の段階は DR 軸の最後の1/4回転までで、その後の DR の段階は片側だけです。before step: EO が終わった側と反対の側で AR を始めてもよい。during step: AR の途中で両側を使ってもよい。",
   armSw: "スイッチ（RZP を片側で終え、トリガーと DR を反対側で行う読み）は、スイッチ後の状態がそのクラスの ARM + pairs の基準を満たすときだけ残します（blog.uesyuu.com）。EO の枝に効きます。",
   zcTrig: "DR-0cXe のトリガー（どの面・どの向きでも。R U2 D2 L と R F2 B2 L のように、中の半回転は DR 軸でも第3軸でもよい）で終わる DR の解を、トリガーのない解より短くなくても優先します。",
   eoDet: "FB型の EO: 対面のQT（F Bなど）で終わるEOの手数の上限を別に設定できます。",
@@ -8784,7 +8835,7 @@ function Opener({ label, count, onClick, sw }){
 // General settings: how a recon is written, how the page looks, how much DR-Xs finishing
 // a search does.  Kept in the browser between visits.
 const PREF_VER = 5;
-const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', helpOn:true, helpLang:'en', limPlus:false, askRe:true, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
+const PREF_DEF = { ver: PREF_VER, scrLine:false, nameXs:'DR-Xs', namePs:'pseudo DR', nameAr:'AR', helpOn:true, helpLang:'en', limPlus:false, askRe:true, efDeep:false, mark:'//', count:'both', paren:true, htrLine:true, fixName:false, empty:'.', zeroF:false,
                    finLab:'finish', rzpLab:'rzp', shLab:'xs', drNoE:false, lower:false, cancelN:false, markSp:true,
                    famSub:true, famCF:true, xsStyle:'name',
                    axEO:'off', axWA:'off', ax08:'off', axSEO:'off', axSH:'off', axEOM:'off', seoSlice:true, shAxW:'both',
@@ -8800,7 +8851,7 @@ const PREF_PAGES = [['Names', 'Other names for DR-Xs, pseudo DR, Slice EO and mi
                     ['Display', 'Theme and sizes, Best solutions, (?) notes, cube net'],
                     ['Search', 'Step limits +1, asking to search again after a change']];
 const PREF_KEYS = {
-  Names: ['nameXs', 'namePs', 'seoName', 'misName'],
+  Names: ['nameXs', 'namePs', 'nameAr', 'seoName', 'misName'],
   Recon: ['mark', 'markSp', 'comma', 'lower', 'count', 'paren', 'cancelN', 'empty', 'rzpOwn', 'rzpComma', 'rzpLab', 'htrLine',
           'finLab', 'axEO', 'axWA', 'ax08', 'axSEO', 'axSH', 'axEOM', 'seoSlice', 'shAxW', 'seoXsYd', 'shLab', 'zeroF', 'drWord', 'drAx', 'drNoE', 'fixName', 'famSub',
           'famCF', 'xsStyle', 'scrLine', 'align', 'full', 'fullCount'],
@@ -9338,7 +9389,8 @@ export default function DRFinderPlus(){
   });
   // the family names chosen in Settings, for nmT (set on every render, before the children)
   NAMES = { xs: NAME_OPTS.xs.includes(pref.nameXs) ? pref.nameXs : 'DR-Xs',
-            ps: NAME_OPTS.ps.includes(pref.namePs) ? pref.namePs : 'pseudo DR' };
+            ps: NAME_OPTS.ps.includes(pref.namePs) ? pref.namePs : 'pseudo DR',
+            ar: NAME_OPTS.ar.includes(pref.nameAr) ? pref.nameAr : 'AR' };
   HELP_CFG = { on: pref.helpOn !== false, lang: pref.helpLang === 'ja' ? 'ja' : 'en' };
   LIM_PLUS = pref.limPlus ? 1 : 0;
   const P1 = LIM_PLUS;
@@ -9404,6 +9456,10 @@ export default function DRFinderPlus(){
   const [openWaT,setOpenWaT]=useState(false);
   const [eoFree,setEoFree]=useState(true);
   const [edh,setEdh]=useState(true), [wrongAxis,setWrongAxis]=useState(true);
+  // EO -> AR -> DR: its AR step (per step +0..3, whole 0..7) and NISS (before / during step)
+  const [arOn,setArOn]=useState(true), [openAr,setOpenAr]=useState(false);
+  const [arStep,setArStep]=useState(true), [arS,setArS]=useState(2), [arMax,setArMax]=useState(6);
+  const [arBefore,setArBefore]=useState(true), [arDuring,setArDuring]=useState(false);
   const [openC,setOpenC]=useState(false), [openEF,setOpenEF]=useState(false), [openDRr,setOpenDRr]=useState(true);
   // per-HTR-subset move limits; keys are a subset name or a name with an edge count
   const [subLim,setSubLim]=useState(()=>A ? {...A.SUB_DEF} : {});
@@ -9461,7 +9517,7 @@ export default function DRFinderPlus(){
     c(setEoMax, 5); c(setRzpS, 2); c(setRzpMax, 7); c(setDrMax, 13);
     c(setWaEo, 2); c(setWaRzpS, 2); c(setWaRzp, 4); c(setEfEomRaw, 2); c(setEfRzpS, 2); c(setEfRzpRaw, 4);
     c(setXsSeo, 2); c(setXsRzpS, 2); c(setXsRzp, 4); c(setXsCoMax, 5); c(setXsFixLen, 7); c(setXsFixPlus, 2);
-    c(setZcSh, 2); c(setZcDrLen, 8); c(setZcDrPlus, 2); c(setPsEo0, 2); c(setPairEOMax, 5);
+    c(setArS, 3); c(setArMax, 7); c(setZcSh, 2); c(setZcDrLen, 8); c(setZcDrPlus, 2); c(setPsEo0, 2); c(setPairEOMax, 5);
     for(const X of [psEoX, zcEoX]) X.setO(o => ({ ...o, max: Math.min(o.max, 5), pairMax: Math.min(o.pairMax, 5) }));
     for(const [r, w] of [[zcRE, 7], [zcRS, 4], [psRN, 7], [psRZ, 4]]){ c(r.setS, 2); c(r.setMax, w); }
     setLim(o => Object.fromEntries(Object.entries(o).map(([g, v]) => [g, CAP[g] != null ? Math.min(v, CAP[g]) : v])));
@@ -9496,6 +9552,7 @@ export default function DRFinderPlus(){
     setEoMax(4); setRzpMax(5); setDrMax(11); setWaEo(1); setWaRzp(3);
     setStepR(true); setStepD(false); setRzpS(1); setDrS(6); setWaRzpS(1); setEfRzpS(1);
     setStepW(true); setStepF(true); setWaTrg([true, true, true]);
+    setArOn(true); setArStep(true); setArS(2); setArMax(6); setArBefore(true); setArDuring(false);
     setPsEo0(1); setPsNiss0(false);
     setZcOnR(true); setZcEoOn(true); setZcShOn(true); setZcSh(1); setZcShNiss(false);
     zcRE.reset(); zcRS.reset(); setZcOpenE(true); setZcOpenS(true);
@@ -9527,7 +9584,8 @@ export default function DRFinderPlus(){
     xsRzpOn:[xsRzpOn,setXsRzpOn], waRzpOn:[waRzpOn,setWaRzpOn],
     xsDrStep:[xsDrStep,setXsDrStep], xsDrS:[xsDrS,setXsDrS], rzpS:[rzpS,setRzpS], waRzpS:[waRzpS,setWaRzpS],
     efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
-    eoFree:[eoFree,setEoFree], edh:[edh,setEdh], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
+    eoFree:[eoFree,setEoFree], edh:[edh,setEdh], arOn:[arOn,setArOn], arStep:[arStep,setArStep], arS:[arS,setArS],
+    arMax:[arMax,setArMax], arBefore:[arBefore,setArBefore], arDuring:[arDuring,setArDuring], wrongAxis:[wrongAxis,setWrongAxis], subLim:[subLim,setSubLim],
     efEom:[efEom,setEfEomRaw], efRzp:[efRzp,setEfRzpRaw], efTrg:[efTrg,setEfTrg], pairEO:[pairEO,setPairEO],
     pairEOMax:[pairEOMax,setPairEOMax], on:[on,setOn], lim:[lim,setLim],
     psEoSame:[psEoX.same,psEoX.setSame], psEoOwn:[psEoX.o,psEoX.setO], zcEoSame:[zcEoX.same,zcEoX.setSame], zcEoOwn:[zcEoX.o,zcEoX.setO] };
@@ -9562,6 +9620,9 @@ export default function DRFinderPlus(){
   const toStepW = on => { if(on === stepW) return;
     if(on) setWaRzpS(cl(waRzp - waEo, 2 + P1)); else setWaRzp(Math.min(4 + P1, waEo + waRzpS));
     setStepW(on); };
+  const toStepAr = on => { if(on === arStep) return;
+    if(on) setArS(cl(arMax - eoMax, 3 + P1)); else setArMax(Math.min(7 + P1, eoMax + arS));
+    setArStep(on); };
   const toStepF = on => { if(on === stepF) return;
     if(on) setEfRzpS(cl(efRzp - efEom, 2 + P1)); else setEfRzpRaw(Math.min(4 + P1, efEom + efRzpS));
     setStepF(on); };
@@ -10236,6 +10297,20 @@ export default function DRFinderPlus(){
   }, [raw, A, JSON.stringify(qtE), eoMax, rzpMax, drDepth, waEo, waRzp, stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waRzpOn,
       nissEO, rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, trg, armSw, armMode, armPct, armSet,
       pairEO, pairEOMax, useRZP, eoFree, efEom, efRzp, efTrg, subLimE, edh, wrongAxis, JSON.stringify(brkE), spanE]);
+  // EO -> AR -> DR, read on its own (the other routes off), so its best is its own even
+  // where a solution also reads as EDH
+  const verbAr = useMemo(() => {
+    if(!raw || !A || !arOn) return null;
+    try{
+      return A.verbalise(raw.list, { eo:eoMax, rzp:rzpMax, dr:drDepth, waEo, waRzp,
+                                     stepR, stepD, rzpS, drS, waRzpS, efRzpS, stepW, stepF, waTrg, waUseRZP: waRzpOn,
+                                     nissEO, rzpBefore, rzpDuring, triggers:trg, pairEO, pairEOMax, useRZP,
+                                     eoFree: false, edh: false, wrongAxis: false,
+                                     ar: true, arStep, arS, arMax, arBefore, arDuring,
+                                     efEom, efRzp, efTrg, subLim:subLimE, qt: qtE, brk: brkE, span: spanE }, raw.scramble);
+    }catch(e){ return []; }
+  }, [raw, A, arOn, JSON.stringify(qtE), eoMax, rzpMax, drDepth, stepD, drS, nissEO, pairEO, pairEOMax, subLimE,
+      arStep, arS, arMax, arBefore, arDuring, JSON.stringify(brkE), spanE]);
   // the best pseudo DR reached from an EO, with its shortest finish; only the best is
   // shown, since the finish search is bounded by it and a +1 list would not be complete
   // worked out with the search (it takes a few seconds), for the EO settings of that search
@@ -10300,6 +10375,8 @@ export default function DRFinderPlus(){
   const ROUTES = [
     { id:'edh',  name:'EDH',            on:edh,
       pick:q => q.kind==='EO->RZP' || q.kind==='EO->DR' },
+    { id:'ar',   name:'AR',             on:arOn, own:true,
+      pick:q => q.kind==='EO->AR' },
     { id:'wa',   name:'wrong-axis DR',  on:wrongAxis,
       pick:q => q.kind.startsWith('wrong-axis') },
     { id:'ef',   name:'EO-free',        on:eoFree,
@@ -10381,7 +10458,8 @@ export default function DRFinderPlus(){
   })();
   const xs = xsBy.s && xsBy.s.all.length ? xsBy.s : xsBy.c || xsBy.s || { all: [], best: 0, opt: [], plus: [] };
   const groups = ROUTES.filter(r => r.on).map(r => {
-    const all = verb ? verb.filter(r.pick) : [];
+    const src = r.own ? verbAr : verb;
+    const all = src ? src.filter(r.pick) : [];
     const b = all.length ? all[0].total : 0;
     return { ...r, all, best:b,
              opt: all.filter(q=>q.total===b), plus: all.filter(q=>q.total===b+1) };
@@ -10528,6 +10606,22 @@ export default function DRFinderPlus(){
                 <Opener label="Triggers" count={trg.filter(Boolean).length+'/'+trg.length} onClick={()=>setOpenTrg('dr')}/>
                 <Opener label="NISS" count={nissSum(rzpBefore, rzpBy, rzpByLen, rzpByN, rzpDuring, armSw)} onClick={()=>setOpenRzpD(true)}/>
               </div>
+            </Stage>
+          </Branch>
+          <Branch name="AR" on={arOn} setOn={setArOn}
+                  open={openAr} onOpen={()=>setOpenAr(v=>!v)}>
+            {/* the EO is the EO branch's (the same settings) */}
+            <Stage k="eo" name="EO">
+              <Slider label="Max moves" value={eoMax} max={5} color="var(--eo)" onChange={setEO}/>
+              <Check on={nissEO} onChange={setNissEO}>NISS EO</Check>
+            </Stage>
+            <Stage k="rzp" name="AR">
+              <CountSwitch step={arStep} onSet={toStepAr}/>
+              {arStep
+                ? <Slider label="Moves in step" value={arS} max={3} color="var(--rzp)" plus onChange={setArS}/>
+                : <Slider label="Max moves" value={arMax} max={7} color="var(--rzp)" onChange={setArMax}/>}
+              <Check on={arBefore} onChange={setArBefore} help="arNiss">NISS before step</Check>
+              <Check on={arDuring} onChange={setArDuring}>NISS during step</Check>
             </Stage>
           </Branch>
           <Branch name="wrong-axis" on={wrongAxis} setOn={setWrongAxis}
@@ -10801,6 +10895,9 @@ export default function DRFinderPlus(){
               <div className="prow col"><span>pseudo DR</span>
                 <Seg small raw value={NAMES.ps} onChange={v=>setPref({ namePs: v })}
                      options={NAME_OPTS.ps.map(n => [n, n])}/></div>
+              <div className="prow col"><span>AR (EO → AR → DR)</span>
+                <Seg small raw value={NAMES.ar} onChange={v=>setPref({ nameAr: v })}
+                     options={NAME_OPTS.ar.map(n => [n, n])}/></div>
             </PSec>
             <PSec title="Slice EO">
               <div className="prow col"><span>Slice EO</span>

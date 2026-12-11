@@ -9,7 +9,7 @@ Everything runs in your browser. Nothing you enter is sent anywhere, and the set
 ## How to use
 
 1. Paste a scramble and press Search (or Enter). Changing the scramble clears all results (a search still running stops); spaces alone do not count. Random scramble, under the box, puts in a random-state scramble in the WCA FMC form (R' U' F … R' U' F). Past scrambles, next to it, lists every scramble you have searched (newest first, kept in this browser); pick one to put it back in the box.
-2. Best solutions shows the shortest full solutions for each route, written as a reconstruction. Each way into a family has its own section (DR: EDH / wrong-axis DR / EO-free; DR-Xs / CO first; pseudo DR / EO-0s8d; DR-0cXe / Shiftable EO):
+2. Best solutions shows the shortest full solutions for each route, written as a reconstruction. Each way into a family has its own section (DR: EDH / AR / wrong-axis DR / EO-free; DR-Xs / CO first; pseudo DR / EO-0s8d; DR-0cXe / Shiftable EO):
 
 ```
 (L2 D') // EO 2
@@ -26,7 +26,7 @@ U2 R2 B2 // finish 21
 
 The left panel has one tab for each DR family. Each family can be reached from several kinds of EO, each with its own settings.
 
-- DR: from EO, wrong-axis EO or EOM (EO-free triggers), through an RZP and a trigger.
+- DR: from EO, wrong-axis EO or EOM (EO-free triggers), through an RZP and a trigger; or EO → AR → DR (the AR, also called JZP, is reached by the last quarter turn on the DR axis, and the DR from it with quarter turns on the third axis and half turns only; the name AR / JZP is chosen in Settings > Names).
 - DR-Xs (DR-1s / 2s / 3s): from a slice EO through RZP-Xs, or read as CO first (CO → insert → DR-Xs). Then a slice fix into a real DR.
 - pseudo DR: from EO or EO-0s8d, through an RZP.
 - DR-0cXe: from EO or Shiftable EO, through an RZP, then into a DR.
