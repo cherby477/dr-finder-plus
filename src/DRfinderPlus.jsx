@@ -9347,13 +9347,18 @@ export default function DRFinderPlus(){
   const QT_NAME = { '0c0,2-8e': '0c0,2e\u20138e', '4a1,0-2e': '4a1,0e/2e' };
   const qtMin = n => n === '0c0,0e' ? 0 : n.startsWith('0c0') ? 2 : n === '4a1,4e' ? 1 : n.startsWith('4a1') ? 3 : +n[2];
   const QT_DEF = () => Object.fromEntries(QT_SUBS.map(n => [n, 'min']));
-  // each family has its own qt limits; the dialog edits the one in qtFam
+  // the qt limits are shared by every DR family: all four always hold the same table
+  // (kept per family so the finishes still read their own; qtFam only says which tab
+  // opened the dialog)
   const QT_FAMS = ['dr', 'xs', 'ps', 'zc'];
   const QT_ALL_DEF = () => Object.fromEntries(QT_FAMS.map(f => [f, QT_DEF()]));
+  const qtSame = t => Object.fromEntries(QT_FAMS.map(f => [f, { ...QT_DEF(), ...t }]));
   const [qtSubF,setQtSubF]=useState(QT_ALL_DEF);
   const [qtFam,setQtFam]=useState('dr');
   const qtSub = qtSubF[qtFam];
-  const setQtSub = v => setQtSubF(o => ({ ...o, [qtFam]: typeof v === 'function' ? v(o[qtFam]) : v }));
+  const setQtSub = v => setQtSubF(o => qtSame(typeof v === 'function' ? v(o[qtFam]) : v));
+  // a saved table from before (one per family): the DR tab's one for all
+  const setQtSubAll = v => setQtSubF(v && typeof v === 'object' ? qtSame(v.dr || v[QT_FAMS.find(f => v[f])] || {}) : QT_ALL_DEF());
   const QT_OPT = [['min','min qt'],['p2','min qt +2'],['any','no limit']];
   const qtValsOf = f => [...new Set(QT_SUBS.map(n => qtSubF[f][n]))];
   const qtEOf = f => qtValsOf(f).some(v => v !== 'any') ? qtSubF[f] : null;
@@ -9597,7 +9602,7 @@ export default function DRFinderPlus(){
     rzpBy:[rzpBy,setRzpBy], rzpByLen:[rzpByLen,setRzpByLen], rzpByN:[rzpByN,setRzpByN],
     armSw:[armSw,setArmSw], armMode:[armMode,setArmMode], armPct:[armPct,setArmPct], armThr:[armThr,setArmThr],
     subOn:[subOn,setSubOn], brkOn:[brkOn,setBrkOn], brkT:[brkT,setBrkT], spanOn:[spanOn,setSpanOn], span:[span,setSpan],
-    fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubF], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
+    fspan:[fspan,setFspan], qtSubF:[qtSubF,setQtSubAll], useRZP:[useRZP,setUseRZP], stepR:[stepR,setStepR],
     psEo0:[psEo0,setPsEo0], psNiss0:[psNiss0,setPsNiss0], zcOnR:[zcOnR,setZcOnR], zcEoOn:[zcEoOn,setZcEoOn],
     zcShOn:[zcShOn,setZcShOn], zcSh:[zcSh,setZcSh], zcShNiss:[zcShNiss,setZcShNiss], zcDrMode:[zcDrMode,setZcDrMode],
     zcDrLen:[zcDrLen,setZcDrLen], zcDrPlus:[zcDrPlus,setZcDrPlus], zcDrSep:[zcDrSep,setZcDrSep], zcDrTrig:[zcDrTrig,setZcDrTrig],
@@ -11271,7 +11276,7 @@ export default function DRFinderPlus(){
         <div className="modal" onClick={e=>e.stopPropagation()}>
           <div className="modal-hd">
             <span>{dview === 'sub' ? 'HTR subset limits'
-                   : dview === 'qt' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'HTR subset QT limits'
+                   : dview === 'qt' ? 'HTR subset QT limits'
                    : dview === 'fin' ? nmT({ dr:'', xs:'DR-Xs: ', ps:'pseudo DR: ', zc:'DR-0cXe: ' }[qtFam]) + 'Finish details'
                    : 'DR details'}</span>
             <button type="button" className="ghost" onClick={()=>{
