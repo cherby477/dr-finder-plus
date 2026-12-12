@@ -5211,7 +5211,18 @@ const XS_SLICE = ['E', 'M', 'S'];
 // seoNiss: the slice EO may use both sides; rzpNiss: the RZP-Xs may add moves on both
 // sides; drStep: the DR-Xs limit counts the moves after the RZP-Xs (drS, by family)
 const XS_DEF = { seo: 2, rzpStep: true, rzp: 4, rzpS: 2, trg: null, feTrg: null,
-                 seoNiss: true, rzpNiss: false, drStep: false, drS: null };
+                 seoNiss: true, rzpNiss: false, drStep: false, drS: null,
+                 seoNissLim: null, seoMisLim: null };
+// the slice EO's own limit: seoNissLim replaces seo for a slice EO using both sides,
+// seoMisLim for a misoriented one (4s); one that is both must keep to both
+function seoFits(L, eo, ep2, mis){
+  let lim = L.seo;
+  const caps = [];
+  if(L.seoNissLim != null && ep2[0] && ep2[1]) caps.push(L.seoNissLim);
+  if(L.seoMisLim != null && mis) caps.push(L.seoMisLim);
+  if(caps.length) lim = Math.min(...caps);
+  return eo <= lim;
+}
 // pieces outside the d slice that are flipped on axis e (the Y of EO-XsYd)
 function xsY(st, d, e){
   let n = 0;
@@ -5288,7 +5299,7 @@ function xsRead(x, scramble, lim){
         const se = seoEnd(d, e, rp);
         if(!se) continue;
         const { A, B, ep2 } = se, eo = ep2[0] + ep2[1];
-        if(eo > L.seo) continue;
+        if(!seoFits(L, eo, ep2, FE.sEO(stAt(A, B, ep2[0], ep2[1]), d, e) < 0)) continue;
         if(!L.seoNiss && ep2[0] && ep2[1]) continue;
         if(L.drStep && L.drS && L.drS[x.goal] != null && A0.length + B0.length - eo > L.drS[x.goal]) continue;
         const sEOst = stAt(A, B, ep2[0], ep2[1]);
@@ -5344,7 +5355,7 @@ function xsRead(x, scramble, lim){
             const ep2 = [ep[0] ? Math.max(0, lastQT(A, axAt(A0, ep[0]), ep[0])) : 0,
                          ep[1] ? Math.max(0, lastQT(B, axAt(B0, ep[1]), ep[1])) : 0];
             const eo = ep2[0] + ep2[1], rz = rp[0] + rp[1];
-            if(eo > L.seo) continue;
+            if(!seoFits(L, eo, ep2, FE.sEO(stAt(A, B, ep2[0], ep2[1]), d, e) < 0)) continue;
             if(!L.seoNiss && ep2[0] && ep2[1]) continue;
             if(L.rzpStep ? rz - eo > L.rzpS : rz > L.rzp) continue;
             if(!L.rzpNiss && rp[0] > ep2[0] && rp[1] > ep2[1]) continue;
@@ -8519,6 +8530,8 @@ const HELP = {
          'shortest +1: from an RZP with a 9-move DR, an 11-move DR is not used'],
   seo: ['Start from a slice EO, then RZP-Xs and a trigger make the DR-Xs (as EO → RZP → DR).'],
   seoNiss: ['Allow the slice EO to use both sides.'],
+  seoNissLim: ['A slice EO with moves on both sides uses this limit instead of Max moves. If it is also misoriented, it must keep to both own limits.'],
+  seoMisLim: ['A misoriented slice EO (EO-4sYd) uses this limit instead of Max moves. If it also uses NISS, it must keep to both own limits.'],
   rzpXs: ['From the end of the slice EO to the trigger of the DR-Xs.'],
   co: ['Read the DR-Xs as CO first: take the slices out of its moves, and the rest orients the corners. Max moves counts that CO, both sides together.',
        "R' U' B // CO\ninsert\nR' U' R L' D // DR-1s"],
@@ -8579,6 +8592,8 @@ const HELP_JA = {
   span: "同じ RZP から見つかる DR バリエーションのうち、そこからの最短の DR + n 手までだけを採用します。+1で設定されているとき、+2手バリエーションは採用しません。",
   seo: 'Slice EO から始め、RZP-Xs とトリガーで DR-Xs にします（EO → RZP → DR と同じ形）。',
   seoNiss: 'Slice EO で両側の手を使ってよいことにします。',
+  seoNissLim: '両側に手のある Slice EO は、Max moves の代わりにこの上限を使います。misoriented でもあるときは、両方の上限を守ります。',
+  seoMisLim: 'misoriented Slice EO（EO-4sYd）は、Max moves の代わりにこの上限を使います。NISS でもあるときは、両方の上限を守ります。',
   rzpXs: 'Slice EO の終わりから DR-Xs のトリガーまで。',
   co: 'DR-Xs を CO first で読みます。手順からスライスを消すと、残りがコーナーの向きを揃える手順（CO）になります。Max moves はその CO の両側の合計の手数です。',
   coNiss: 'CO の手が両側にあってよいことにします。',
@@ -9450,6 +9465,10 @@ export default function DRFinderPlus(){
   // NISS in the slice EO and inside the RZP-Xs step; the DR-Xs limits counted on the whole
   // solution or after the RZP-Xs (per family)
   const [xsSeoNiss,setXsSeoNiss]=useState(true), [xsRzpNiss,setXsRzpNiss]=useState(false);
+  // Slice EO details: their own move limits for a NISS slice EO and a misoriented one
+  const [xsSnOn,setXsSnOn]=useState(false), [xsSn,setXsSn]=useState(1);
+  const [xsSmOn,setXsSmOn]=useState(false), [xsSm,setXsSm]=useState(1);
+  const [openSeo,setOpenSeo]=useState(false);
   // DR-Xs counts the whole solution only (the per-step choice was taken out)
   const xsDrStep = false, setXsDrStep = () => {};
   const [xsDrS,setXsDrS]=useState({ fe1s:6, fe2s:3, fe3s:3 });
@@ -9586,7 +9605,8 @@ export default function DRFinderPlus(){
     xsCoMax:[xsCoMax,setXsCoMax], xsCoNiss:[xsCoNiss,setXsCoNiss], xsFixMode:[xsFixMode,setXsFixMode],
     xsFixLen:[xsFixLen,setXsFixLen], xsFixPlus:[xsFixPlus,setXsFixPlus], xsFixSep:[xsFixSep,setXsFixSep], xsSeo:[xsSeo,setXsSeo],
     xsRzpStep:[xsRzpStep,setXsRzpStep], xsRzp:[xsRzp,setXsRzp], xsRzpS:[xsRzpS,setXsRzpS], xsTrg:[xsTrg,setXsTrg],
-    xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss],
+    xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss], xsSnOn:[xsSnOn,setXsSnOn], xsSn:[xsSn,setXsSn],
+    xsSmOn:[xsSmOn,setXsSmOn], xsSm:[xsSm,setXsSm],
     xsRzpOn:[xsRzpOn,setXsRzpOn], waRzpOn:[waRzpOn,setWaRzpOn],
     xsDrStep:[xsDrStep,setXsDrStep], xsDrS:[xsDrS,setXsDrS], rzpS:[rzpS,setRzpS], waRzpS:[waRzpS,setWaRzpS],
     efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
@@ -9659,7 +9679,8 @@ export default function DRFinderPlus(){
   const xsTrgE = xsTrg || TRG_DEF(), xsFeE = xsFeTrg || (A ? A.XS_FE_TRIGGERS.map(() => true) : []);
   const xsDrPer = xsDrStep && xsOnR;
   const xsSet = { on: xsOnR, rzpOn: xsRzpOn, seo: xsSeo, rzpStep: xsRzpStep, rzp: xsRzp, rzpS: xsRzpS, trg: xsTrgE, feTrg: xsFeE,
-                  seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
+                  seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss,
+                  seoNissLim: xsSeoNiss && xsSnOn ? xsSn : null, seoMisLim: xsSmOn ? xsSm : null, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
                   co: { on: xsCoOn, max: xsCoMax, niss: xsCoNiss } };
   const xsAnyR = xsOnR || xsCoOn;
   const coOf = x => coRead(x.nm, x.im, xsSet.co);
@@ -10677,7 +10698,9 @@ export default function DRFinderPlus(){
                   open={xsOpenS} onOpen={()=>setXsOpenS(v=>!v)}>
           <Stage k="eo" name="Slice EO">
             <Slider label="Max moves" value={xsSeo} max={2} color="var(--eo)" onChange={setXsSeo}/>
-            <Check on={xsSeoNiss} onChange={setXsSeoNiss}>NISS slice EO</Check>
+            <Opener label="Details" onClick={()=>setOpenSeo(true)}
+                    count={<span className="cnt-s">{[xsSeoNiss ? 'NISS' : 'no NISS',
+                      xsSeoNiss && xsSnOn ? 'NISS ' + xsSn : null, xsSmOn ? 'mis ' + xsSm : null].filter(Boolean).join(', ')}</span>}/>
           </Stage>
           <Stage k="rzp" name="RZP-Xs" off={!xsRzpOn} right={<Switch on={xsRzpOn} onChange={setXsRzpOn} label="RZP-Xs"/>}>
             <div className={'stack' + (xsRzpOn ? '' : ' dis')}>
@@ -11354,6 +11377,31 @@ export default function DRFinderPlus(){
                   <button type="button" className="ghost" onClick={()=>{ savePresets({ ...presets, [n]: snapNow() }); }}>Overwrite</button>
                   <button type="button" className="ghost" onClick={()=>{ const p = { ...presets }; delete p[n]; savePresets(p); }}>Delete</button>
                 </span></div>))}
+          </div>
+        </div>
+      </div>)}
+
+      {openSeo && (
+      <div className="modal-bg" onClick={()=>setOpenSeo(false)}>
+        <div className="modal" onClick={e=>e.stopPropagation()}>
+          <div className="modal-hd">
+            <span>Slice EO details</span>
+            <button type="button" className="ghost" onClick={()=>{ setXsSeoNiss(true); setXsSnOn(false); setXsSn(1); setXsSmOn(false); setXsSm(1); }}>Default</button>
+            <button type="button" className="mclose" aria-label="Close" onClick={()=>setOpenSeo(false)}>&times;</button>
+          </div>
+          <div className="modal-body">
+            <div className="dsec-hd"><h3 className="chk-l">NISS slice EO</h3>
+              <Switch on={xsSeoNiss} onChange={setXsSeoNiss} label="NISS slice EO"/></div>
+            <div className={'dsec-hd' + (xsSeoNiss ? '' : ' dis')}><h3 className="chk-l">Own limit for NISS slice EO<Help k="seoNissLim" name="Own limit for NISS slice EO"/></h3>
+              <Switch on={xsSnOn} onChange={setXsSnOn} label="Own limit for NISS slice EO"/></div>
+            <div className={xsSeoNiss && xsSnOn ? '' : 'dis'}>
+              <Slider label="Max moves" value={xsSn} max={2} color="var(--eo)" onChange={setXsSn} fixed/>
+            </div>
+            <div className="dsec-hd"><h3 className="chk-l">Own limit for misoriented slice EO<Help k="seoMisLim" name="Own limit for misoriented slice EO"/></h3>
+              <Switch on={xsSmOn} onChange={setXsSmOn} label="Own limit for misoriented slice EO"/></div>
+            <div className={xsSmOn ? '' : 'dis'}>
+              <Slider label="Max moves" value={xsSm} max={2} color="var(--eo)" onChange={setXsSm} fixed/>
+            </div>
           </div>
         </div>
       </div>)}
