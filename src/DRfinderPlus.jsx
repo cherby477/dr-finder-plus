@@ -5210,8 +5210,10 @@ function xsTriggerMap(trg, feTrg){
 const XS_SLICE = ['E', 'M', 'S'];
 // seoNiss: the slice EO may use both sides; rzpNiss: the RZP-Xs may add moves on both
 // sides; drStep: the DR-Xs limit counts the moves after the RZP-Xs (drS, by family)
+// wrongFace: the RZP-Xs may be built on the third face (neither the slice's colour axis d
+// nor the slice EO's axis e), e.g. an M-slice EO judged on UD with the RZP-Xs on F/B
 const XS_DEF = { seo: 2, rzpStep: true, rzp: 4, rzpS: 2, trg: null, feTrg: null,
-                 seoNiss: true, rzpNiss: false, drStep: false, drS: null };
+                 seoNiss: true, rzpNiss: false, drStep: false, drS: null, wrongFace: true };
 // pieces outside the d slice that are flipped on axis e (the Y of EO-XsYd)
 function xsY(st, d, e){
   let n = 0;
@@ -5307,6 +5309,7 @@ function xsRead(x, scramble, lim){
           if(!cl) continue;
           const cut = side ? [A0.length, B0.length - Ln] : [A0.length - Ln, B0.length];
           for(let b2 = 0; b2 < 3; b2++){
+            if(L.wrongFace === false && b2 !== d && b2 !== e) continue;
             const m = D.drmFe(stAt(A0, B0, cut[0], cut[1]), d, b2), want = m.c + 'c' + m.e + 'e';
             if(want === '0c0e' || !cl.has(want)) continue;
             // Moves that keep the RZP-Xs class: half turns, and quarter turns on the build
@@ -8520,6 +8523,8 @@ const HELP = {
   seo: ['Start from a slice EO, then RZP-Xs and a trigger make the DR-Xs (as EO → RZP → DR).'],
   seoNiss: ['Allow the slice EO to use both sides.'],
   rzpXs: ['From the end of the slice EO to the trigger of the DR-Xs.'],
+  wrongFace: ['Also read an RZP-Xs built on the third face: neither the slice\'s own face nor the face of the slice EO\'s axis.',
+              "U' // sEO 0s4d (UD, M-slice)\nF R' // RZP-Xs 4c4e (on F/B)\nF' R // DR-2s"],
   co: ['Read the DR-Xs as CO first: take the slices out of its moves, and the rest orients the corners. Max moves counts that CO, both sides together.',
        "R' U' B // CO\ninsert\nR' U' R L' D // DR-1s"],
   coNiss: ['Allow the CO to have moves on both sides.'],
@@ -8580,6 +8585,7 @@ const HELP_JA = {
   seo: 'Slice EO から始め、RZP-Xs とトリガーで DR-Xs にします（EO → RZP → DR と同じ形）。',
   seoNiss: 'Slice EO で両側の手を使ってよいことにします。',
   rzpXs: 'Slice EO の終わりから DR-Xs のトリガーまで。',
+  wrongFace: '第3の面（スライスの自分の面でも、Slice EO の軸の面でもない面）に作る RZP-Xs も読みます。',
   co: 'DR-Xs を CO first で読みます。手順からスライスを消すと、残りがコーナーの向きを揃える手順（CO）になります。Max moves はその CO の両側の合計の手数です。',
   coNiss: 'CO の手が両側にあってよいことにします。',
   drxs: 'DR-1s / 2s / 3s: コーナーは DR で、エッジが DR からスライス1〜3つ分ずれた状態。',
@@ -9450,6 +9456,8 @@ export default function DRFinderPlus(){
   // NISS in the slice EO and inside the RZP-Xs step; the DR-Xs limits counted on the whole
   // solution or after the RZP-Xs (per family)
   const [xsSeoNiss,setXsSeoNiss]=useState(true), [xsRzpNiss,setXsRzpNiss]=useState(false);
+  // wrong-face RZP: an RZP-Xs on the third face (see XS_DEF)
+  const [xsWf,setXsWf]=useState(true);
   // DR-Xs counts the whole solution only (the per-step choice was taken out)
   const xsDrStep = false, setXsDrStep = () => {};
   const [xsDrS,setXsDrS]=useState({ fe1s:6, fe2s:3, fe3s:3 });
@@ -9586,7 +9594,7 @@ export default function DRFinderPlus(){
     xsCoMax:[xsCoMax,setXsCoMax], xsCoNiss:[xsCoNiss,setXsCoNiss], xsFixMode:[xsFixMode,setXsFixMode],
     xsFixLen:[xsFixLen,setXsFixLen], xsFixPlus:[xsFixPlus,setXsFixPlus], xsFixSep:[xsFixSep,setXsFixSep], xsSeo:[xsSeo,setXsSeo],
     xsRzpStep:[xsRzpStep,setXsRzpStep], xsRzp:[xsRzp,setXsRzp], xsRzpS:[xsRzpS,setXsRzpS], xsTrg:[xsTrg,setXsTrg],
-    xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss],
+    xsFeTrg:[xsFeTrg,setXsFeTrg], xsSeoNiss:[xsSeoNiss,setXsSeoNiss], xsRzpNiss:[xsRzpNiss,setXsRzpNiss], xsWf:[xsWf,setXsWf],
     xsRzpOn:[xsRzpOn,setXsRzpOn], waRzpOn:[waRzpOn,setWaRzpOn],
     xsDrStep:[xsDrStep,setXsDrStep], xsDrS:[xsDrS,setXsDrS], rzpS:[rzpS,setRzpS], waRzpS:[waRzpS,setWaRzpS],
     efRzpS:[efRzpS,setEfRzpS], stepW:[stepW,setStepW], stepF:[stepF,setStepF], waTrg:[waTrg,setWaTrg],
@@ -9659,7 +9667,7 @@ export default function DRFinderPlus(){
   const xsTrgE = xsTrg || TRG_DEF(), xsFeE = xsFeTrg || (A ? A.XS_FE_TRIGGERS.map(() => true) : []);
   const xsDrPer = xsDrStep && xsOnR;
   const xsSet = { on: xsOnR, rzpOn: xsRzpOn, seo: xsSeo, rzpStep: xsRzpStep, rzp: xsRzp, rzpS: xsRzpS, trg: xsTrgE, feTrg: xsFeE,
-                  seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
+                  seoNiss: xsSeoNiss, rzpNiss: xsRzpNiss, wrongFace: xsWf, drStep: xsDrPer, drS: xsDrPer ? xsDrS : null,
                   co: { on: xsCoOn, max: xsCoMax, niss: xsCoNiss } };
   const xsAnyR = xsOnR || xsCoOn;
   const coOf = x => coRead(x.nm, x.im, xsSet.co);
@@ -10686,6 +10694,8 @@ export default function DRFinderPlus(){
               ? <Slider label="Moves in step" value={xsRzpS} max={2} color="var(--rzp)" plus onChange={setXsRzpS}/>
               : <Slider label="Max moves" value={xsRzp} max={4} color="var(--rzp)" onChange={setXsRzp}/>}
             <div className={xsOnR ? '' : 'dis'}><Check on={xsRzpNiss} onChange={setXsRzpNiss}>NISS during step</Check></div>
+            <div className={'prow' + (xsOnR ? '' : ' dis')}><span className="chk-l"><span>Wrong-face RZP</span><Help k="wrongFace" name="Wrong-face RZP"/></span>
+              <Switch on={xsWf} onChange={setXsWf} label="Wrong-face RZP"/></div>
             <Opener label="Triggers" onClick={()=>setOpenXsT(true)}
                     count={(xsTrgE.filter(Boolean).length + xsFeE.filter(Boolean).length) + '/' + (xsTrgE.length + xsFeE.length)}/>
             </div>
